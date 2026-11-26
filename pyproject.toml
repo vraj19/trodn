@@ -1,0 +1,76 @@
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = [
+    "packages/trodn-core",
+    "packages/trodn-integrations",
+]
+
+[tool.uv.sources]
+trodn-core = { workspace = true }
+trodn-integrations = { workspace = true }
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.24",
+    "pytest-cov>=5.0",
+    "ruff>=0.9",
+    "mypy>=1.13",
+    "pre-commit>=4.0",
+    "python-dotenv>=1.2.4",
+]
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+python_files = ["test_*.py", "*_test.py"]
+addopts = "--strict-markers -v"
+asyncio_mode = "strict"
+markers = [
+    "integration: cross-component integration tests",
+    "integrations: tests for external provider integrations",
+    "experience: tests for experience module",
+    "diagnosis: tests for diagnosis module",
+    "procedures: tests for procedure extraction and lifecycle",
+    "retrieval: tests for retrieval and ranking",
+    "learning: tests for learning lifecycle",
+    "storage: tests for storage implementations",
+    "sqlite: tests for SQLite-specific implementation",
+    "llm: tests for llm module",
+    "live: tests requiring real external provider API credentials",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+[tool.mypy]
+python_version = "3.10"
+warn_return_any = true
+warn_unused_configs = true
+disallow_untyped_defs = false
+
+[tool.coverage.run]
+branch = true
+source = [
+    "trodn_core",
+    "trodn_integrations",
+]
+
+[tool.coverage.report]
+exclude_lines = [
+    "pragma: no cover",
+    "def __repr__",
+    "raise AssertionError",
+    "raise NotImplementedError",
+    "if __name__ == .__main__.:",
+]
