@@ -1,14 +1,9 @@
-
-from dataclasses import dataclass
-from enum import Enum
-
 from trodn_core.retrieval.models import (
     RetrievalQuery,
     RetrievedProcedure,
     ApplicabilityAssessment,
     ReuseDecision,
 )
-
 
 
 class ApplicabilityPolicy:
@@ -21,44 +16,28 @@ class ApplicabilityPolicy:
     ) -> ApplicabilityAssessment:
         version = retrieved.version
 
+        context_values = self._context_values(query.context)
+
         task_text = self._normalize(
             " ".join(
                 (
                     query.task_description,
                     query.task_type or "",
-                    *self._context_values(query.context),
+                    *context_values,
                 )
             )
         )
 
-        context_text = self._normalize(
-            " ".join(self._context_values(query.context))
-        )
-
-        reasons: list[str] = []
-
-        if version.constraints:
-            reasons.append(
-                "Procedure has constraints that require review."
-            )
-
-        if version.warnings:
-            reasons.append(
-                "Procedure has warnings that require review."
-            )
-
-        if reasons:
-            return ApplicabilityAssessment(
-                decision=ReuseDecision.REVIEW,
-                reasons=tuple(reasons),
-            )
-
+        # 1. No declared applicability requires further exploration.
         if not version.applicability:
             return ApplicabilityAssessment(
                 decision=ReuseDecision.EXPLORE,
-                reasons=("Procedure has no declared applicability.",),
+                reasons=(
+                    "Procedure has no declared applicability.",
+                ),
             )
 
+        # 2. Applicability is the first eligibility check.
         applicable = any(
             self._matches(item, task_text)
             for item in version.applicability
@@ -66,30 +45,66 @@ class ApplicabilityPolicy:
 
         if not applicable:
             return ApplicabilityAssessment(
-                decision=ReuseDecision.EXPLORE,
+                decision=ReuseDecision.NOT_APPLICABLE,
                 reasons=(
-                    "Declared applicability could not be matched to the task.",
+                    "Declared applicability does not match the task.",
                 ),
             )
 
-        missing_preconditions = tuple(
+        reasons: list[str] = []
+
+        # 3. Declared constraints require review.
+        # The current string-based model does not distinguish
+        # violated constraints from constraints requiring verification.
+        if version.constraints:
+            reasons.append(
+                "Procedure has declared constraints that require review."
+            )
+
+        # Warnings are informational and do not independently
+        # prevent procedure reuse.
+        if version.warnings:
+            reasons.extend(
+                f"Procedure warning: {warning}"
+                for warning in version.warnings
+            )
+
+        # 4. Check preconditions against both task and context.
+        unverified_preconditions = tuple(
             item
             for item in version.preconditions
-            if not self._matches(item, context_text)
+            if not self._matches(item, task_text)
         )
 
-        if missing_preconditions:
-            return ApplicabilityAssessment(
-                decision=ReuseDecision.EXPLORE,
-                reasons=tuple(
-                    f"Precondition not confirmed: {item}"
-                    for item in missing_preconditions
-                ),
+        if unverified_preconditions:
+            reasons.extend(
+                f"Precondition not verified: {item}"
+                for item in unverified_preconditions
             )
 
+            return ApplicabilityAssessment(
+                decision=ReuseDecision.EXPLORE,
+                reasons=tuple(reasons),
+            )
+
+        # 5. Constraints require review even when preconditions
+        # are confirmed.
+        if version.constraints:
+            return ApplicabilityAssessment(
+                decision=ReuseDecision.REVIEW,
+                reasons=tuple(reasons),
+            )
+
+        # 6. Applicability and preconditions passed.
+        # Warnings remain visible but do not block reuse.
         return ApplicabilityAssessment(
             decision=ReuseDecision.REUSE,
-            reasons=("Applicability matches and all preconditions are confirmed.",),
+            reasons=tuple(
+                [
+                    "Applicability matches and all declared preconditions are mentioned in the task or context.",
+                    *reasons,
+                ]
+            ),
         )
 
     @staticmethod
@@ -101,6 +116,7 @@ class ApplicabilityPolicy:
         for value in context.values():
             if isinstance(value, str):
                 values.append(value)
+
             elif isinstance(value, (list, tuple, set)):
                 values.extend(
                     item for item in value if isinstance(item, str)
@@ -117,4 +133,8 @@ class ApplicabilityPolicy:
         """Require the complete normalized phrase to appear."""
 
         normalized_phrase = cls._normalize(phrase)
-        return bool(normalized_phrase) and normalized_phrase in text
+
+        return (
+            bool(normalized_phrase)
+            and normalized_phrase in text
+        )

@@ -1,3 +1,4 @@
+
 [tool.uv]
 package = false
 
@@ -5,11 +6,13 @@ package = false
 members = [
     "packages/trodn-core",
     "packages/trodn-integrations",
+    "packages/trodn-sdk",
 ]
 
 [tool.uv.sources]
 trodn-core = { workspace = true }
 trodn-integrations = { workspace = true }
+trodn-sdk = { workspace = true }
 
 [dependency-groups]
 dev = [
@@ -40,6 +43,7 @@ markers = [
     "sqlite: tests for SQLite-specific implementation",
     "llm: tests for llm module",
     "live: tests requiring real external provider API credentials",
+    "sdk: tests for the sdk module",
 ]
 
 [tool.ruff]
@@ -64,6 +68,7 @@ branch = true
 source = [
     "trodn_core",
     "trodn_integrations",
+    "trodn_sdk",
 ]
 
 [tool.coverage.report]

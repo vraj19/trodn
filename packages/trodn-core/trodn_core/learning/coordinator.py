@@ -5,12 +5,17 @@ from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Protocol
 
+from trodn_core.diagnosis.generator import DiagnosisGenerator
+from trodn_core.diagnosis.models import Diagnosis
 from trodn_core.learning.discovery import ExperienceDiscovery
 from trodn_core.learning.models import (
+    LearningAction,
     LearningCycle,
     LearningCycleStatus,
+    LearningDecision,
     LearningExperienceStatus,
 )
+from trodn_core.learning.policy import LearningPolicy
 from trodn_core.procedures.extraction import ProcedureExtractor
 from trodn_core.procedures.lifecycle import (
     mark_validated,
@@ -19,10 +24,7 @@ from trodn_core.procedures.lifecycle import (
     update_current_version,
 )
 from trodn_core.procedures.matching import ProcedureMatcher
-from trodn_core.procedures.models import (
-    ProcedureVersion,
-    ProcedureVersionStatus,
-)
+from trodn_core.procedures.models import ProcedureVersionStatus
 from trodn_core.procedures.validation import (
     DefaultProcedureValidator,
     ProcedureValidator,
@@ -77,6 +79,9 @@ class LearningCoordinator:
         outcome_repository: OutcomeRepository,
         procedure_indexer: ProcedureIndexer,
         semantic_index: SemanticIndex,
+        rule_based_generator: DiagnosisGenerator,
+        composite_diagnosis_generator: DiagnosisGenerator,
+        learning_policy: LearningPolicy,
         validator: ProcedureValidator | None = None,
     ) -> None:
         self.discovery = discovery
@@ -90,11 +95,15 @@ class LearningCoordinator:
         self.procedure_indexer = procedure_indexer
         self.semantic_index = semantic_index
         self.validator = (
-            validator if validator is not None
+            validator
+            if validator is not None
             else DefaultProcedureValidator()
         )
         self.event_repository = event_repository
         self.outcome_repository = outcome_repository
+        self.rule_based_generator = rule_based_generator
+        self.composite_diagnosis_generator = composite_diagnosis_generator
+        self.learning_policy = learning_policy
 
     async def run(self, cycle: LearningCycle) -> LearningCycle:
         if cycle.status != LearningCycleStatus.PENDING:
@@ -157,32 +166,109 @@ class LearningCoordinator:
             if not claimed_ids:
                 return self._complete(cycle)
 
-            # Collect diagnoses and findings.
-            diagnoses = self.diagnosis_repository.get_by_experience_ids(
-                claimed_ids
-            )
+            # Collect persisted diagnosis IDs and approved findings.
+            diagnosis_ids: list[str] = []
+            findings = []
+            experiences_to_process = []
 
-            findings = tuple(
-                finding
-                for diagnosis in diagnoses
-                for finding in diagnosis.findings
-            )
+            for experience in experiences:
+                events = self.event_repository.get_by_experience_ids(
+                    (experience.id,)
+                )
+
+                outcome = self.outcome_repository.get_by_experience_id(
+                    experience.id
+                )
+
+                if outcome is None:
+                    raise ValueError(
+                        f"Outcome not found for experience: {experience.id}"
+                    )
+
+                # Always generate and persist the rule-based diagnosis first.
+                diagnosis = await self.rule_based_generator.generate(
+                    experience=experience,
+                    events=events,
+                    outcome=outcome,
+                )
+
+                self._validate_diagnosis(diagnosis, experience.id)
+
+                self.diagnosis_repository.save(diagnosis)
+                diagnosis_ids.append(diagnosis.id)
+
+                decision = self.learning_policy.assess(
+                    experience=experience,
+                    outcome=outcome,
+                    diagnosis=diagnosis,
+                )
+
+                self._validate_decision(decision, experience.id)
+
+                # Run composite diagnosis only when the policy requests it.
+                if decision.action == LearningAction.DIAGNOSE_WITH_LLM:
+                    diagnosis = (
+                        await self.composite_diagnosis_generator.generate(
+                            experience=experience,
+                            events=events,
+                            outcome=outcome,
+                        )
+                    )
+
+                    self._validate_diagnosis(diagnosis, experience.id)
+
+                    self.diagnosis_repository.save(diagnosis)
+                    diagnosis_ids.append(diagnosis.id)
+
+                    # Reassess. llm_attempted prevents another LLM request.
+                    decision = self.learning_policy.assess(
+                        experience=experience,
+                        outcome=outcome,
+                        diagnosis=diagnosis,
+                        llm_attempted=True,
+                    )
+
+                    self._validate_decision(decision, experience.id)
+
+                if decision.action == LearningAction.SKIP:
+                    self.history_repository.update_status(
+                        cycle_id,
+                        experience.id,
+                        LearningExperienceStatus.SKIPPED,
+                    )
+                    processed_ids.add(experience.id)
+                    continue
+
+                if decision.action != LearningAction.EXTRACT:
+                    raise ValueError(
+                        f"Unexpected learning action: {decision.action}"
+                    )
+
+                experiences_to_process.append(experience.id)
+                findings.extend(diagnosis.findings)
+
+            # Update diagnosis metrics.
+            findings = tuple(findings)
+            diagnosis_ids = tuple(diagnosis_ids)
 
             cycle = replace(
                 cycle,
-                diagnosis_ids=tuple(
-                    diagnosis.id for diagnosis in diagnoses
-                ),
+                diagnosis_ids=diagnosis_ids,
                 metrics=replace(
                     cycle.metrics,
-                    diagnoses_processed=len(diagnoses),
+                    diagnoses_processed=len(diagnosis_ids),
                     findings_processed=len(findings),
                 ),
             )
             self.cycle_repository.update(cycle)
 
-            # Extract candidate procedures.
-            extraction_results = await self.extractor.extract(findings)
+            # Extract only findings approved by LearningPolicy.
+            # Avoid invoking the extractor when there is nothing to extract.
+            extraction_results = (
+                await self.extractor.extract(findings)
+                if findings
+                else ()
+            )
 
             candidate_ids = []
             matched_count = 0
@@ -191,6 +277,8 @@ class LearningCoordinator:
             existing_procedures = list(
                 self.procedure_repository.get_all()
             )
+
+            index_changed = False
 
             for result in extraction_results:
                 # Match the extracted candidate against existing procedures.
@@ -206,8 +294,10 @@ class LearningCoordinator:
                     self.procedure_repository.save_version(initial_version)
 
                     # Generate and persist the embedding immediately.
-                    self.procedure_indexer.index_version(initial_version.id)
-                    self.semantic_index.refresh()
+                    index_changed = (
+                        self.procedure_indexer.index_version(initial_version.id)
+                        or index_changed
+                    )
 
                     candidate_ids.append(result.procedure.id)
                     existing_procedures.append(result.procedure)
@@ -252,11 +342,16 @@ class LearningCoordinator:
                     self.procedure_repository.save_version(new_version)
 
                     # Generate and persist the embedding immediately.
-                    self.procedure_indexer.index_version(new_version.id)
-                    self.semantic_index.refresh()
+                    index_changed = (
+                        self.procedure_indexer.index_version(new_version.id)
+                        or index_changed
+                    )
 
                     candidate_ids.append(matched_procedure.id)
                     matched_count += 1
+
+            if index_changed:
+                self.semantic_index.refresh()
 
             # Persist candidate IDs and extraction/matching metrics.
             cycle = replace(
@@ -271,7 +366,7 @@ class LearningCoordinator:
             self.cycle_repository.update(cycle)
 
             # Mark each experience processed.
-            for experience_id in claimed_ids:
+            for experience_id in experiences_to_process:
                 self.history_repository.update_status(
                     cycle_id,
                     experience_id,
@@ -283,11 +378,13 @@ class LearningCoordinator:
 
         except asyncio.CancelledError as exc:
             primary_error = exc
+
             cancelled_cycle = replace(
                 cycle,
                 status=LearningCycleStatus.CANCELLED,
                 completed_at=utc_now(),
             )
+
             try:
                 self.cycle_repository.update(cancelled_cycle)
             except Exception:
@@ -295,6 +392,7 @@ class LearningCoordinator:
                     "Failed to persist cancelled learning cycle %s",
                     cycle_id,
                 )
+
             raise
 
         except Exception as exc:
@@ -306,6 +404,7 @@ class LearningCoordinator:
                 for experience_id in claimed_ids:
                     if experience_id in processed_ids:
                         continue
+
                     try:
                         self.history_repository.update_status(
                             cycle_id,
@@ -324,6 +423,7 @@ class LearningCoordinator:
                 status=LearningCycleStatus.FAILED,
                 completed_at=utc_now(),
             )
+
             try:
                 self.cycle_repository.update(failed_cycle)
             except Exception:
@@ -331,6 +431,7 @@ class LearningCoordinator:
                     "Failed to persist failed learning cycle %s",
                     cycle_id,
                 )
+
             raise
 
         finally:
@@ -339,10 +440,47 @@ class LearningCoordinator:
             except Exception:
                 if primary_error is None:
                     raise
+
                 logger.exception(
                     "Failed to release claims for learning cycle %s",
                     cycle_id,
                 )
+
+    @staticmethod
+    def _validate_diagnosis(
+        diagnosis: Diagnosis,
+        experience_id: str,
+    ) -> None:
+        """Ensure a generator returned a diagnosis for the current experience."""
+
+        if not isinstance(diagnosis, Diagnosis):
+            raise TypeError(
+                "DiagnosisGenerator must return a Diagnosis"
+            )
+
+        if diagnosis.experience_id != experience_id:
+            raise ValueError(
+                "DiagnosisGenerator returned a diagnosis for a different "
+                "experience"
+            )
+
+    @staticmethod
+    def _validate_decision(
+        decision: LearningDecision,
+        experience_id: str,
+    ) -> None:
+        """Ensure a policy decision belongs to the current experience."""
+
+        if not isinstance(decision, LearningDecision):
+            raise TypeError(
+                "LearningPolicy.assess must return a LearningDecision"
+            )
+
+        if decision.experience_id != experience_id:
+            raise ValueError(
+                "LearningPolicy returned a decision for a different "
+                "experience"
+            )
 
     def _validate_existing_versions(self) -> int:
         """Validate procedure versions using accumulated independent evidence.

@@ -79,7 +79,7 @@ def test_procedure_creation():
     assert procedure.description == "Handle API rate limits safely."
     assert procedure.id
     assert procedure.origin == ProcedureOrigin.LEARNED
-    assert procedure.current_version == 1
+    assert procedure.current_version == 0
 
 
 def test_authored_procedure():
@@ -131,16 +131,15 @@ def test_procedure_rejects_empty_description(description):
 
 @pytest.mark.parametrize(
     "current_version",
-    [0, -1, True, 1.5],
+    [-1, 1.5, True, "1", None],
 )
 def test_procedure_rejects_invalid_current_version(current_version):
     with pytest.raises(ValueError, match="current_version"):
         Procedure(
             name="Test procedure",
-            description="Test description.",
+            description="Test description",
             current_version=current_version,
         )
-
 
 def test_procedure_version_creation():
     step = ProcedureStep(
@@ -276,3 +275,55 @@ def test_procedure_version_is_frozen():
 
     with pytest.raises(FrozenInstanceError):
         version.version = 2
+
+
+def test_procedure_defaults_to_no_validated_version():
+    procedure = Procedure(
+        name="Retry failed tool call",
+        description="Retry a failed tool call with a bounded backoff.",
+    )
+
+    assert procedure.current_version == 0
+
+
+def test_procedure_allows_zero_current_version():
+    procedure = Procedure(
+        name="Retry failed tool call",
+        description="Retry a failed tool call with a bounded backoff.",
+        current_version=0,
+    )
+
+    assert procedure.current_version == 0
+
+
+def test_procedure_rejects_negative_current_version():
+    with pytest.raises(
+        ValueError,
+        match="current_version must be an integer >= 0",
+    ):
+        Procedure(
+            name="Retry failed tool call",
+            description="Retry a failed tool call.",
+            current_version=-1,
+        )
+
+
+def test_procedure_rejects_boolean_current_version():
+    with pytest.raises(
+        ValueError,
+        match="current_version must be an integer >= 0",
+    ):
+        Procedure(
+            name="Retry failed tool call",
+            description="Retry a failed tool call.",
+            current_version=True,
+        )
+
+def test_procedure_allows_zero_current_version():
+    procedure = Procedure(
+        name="Test procedure",
+        description="Test description",
+        current_version=0,
+    )
+
+    assert procedure.current_version == 0

@@ -1,4 +1,4 @@
-
+from contextlib import closing
 from trodn_core.learning.models import LearningExperienceStatus
 from trodn_core.storage.repositories import LearningCycleExperienceRepository
 from trodn_core.storage.sqlite.database import SQLiteDatabase
@@ -32,7 +32,7 @@ class SQLiteLearningCycleExperienceRepository(
                 "experience_ids must contain non-empty strings"
             )
 
-        with self.database.connect() as connection:
+        with closing(self.database.connect()) as connection, connection:
             connection.executemany(
                 """
                 INSERT INTO learning_cycle_experiences (
@@ -80,7 +80,7 @@ class SQLiteLearningCycleExperienceRepository(
                 "status must be a LearningExperienceStatus"
             )
 
-        with self.database.connect() as connection:
+        with closing(self.database.connect()) as connection, connection:
             cursor = connection.execute(
                 """
                 UPDATE learning_cycle_experiences
@@ -102,7 +102,7 @@ class SQLiteLearningCycleExperienceRepository(
                 )
 
     def get_processed_experience_ids(self) -> tuple[str, ...]:
-        with self.database.connect() as connection:
+        with closing(self.database.connect()) as connection:
             rows = connection.execute(
                 """
                 SELECT DISTINCT experience_id

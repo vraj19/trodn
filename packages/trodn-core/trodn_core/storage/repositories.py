@@ -1,5 +1,6 @@
 
 from typing import Protocol
+from collections.abc import Collection
 
 from trodn_core.experience.events import ExecutionEvent
 from trodn_core.experience.models import Experience
@@ -29,6 +30,9 @@ class ExperienceRepository(Protocol):
         """Return experiences eligible for a new learning cycle."""
         ...
 
+    def update(self, experience: Experience) -> None:
+        """Update an existing experience."""
+        ...
 
 class DiagnosisRepository(Protocol):
     """Persistence contract for experience diagnoses."""
@@ -45,6 +49,12 @@ class DiagnosisRepository(Protocol):
     def save(self, diagnosis: Diagnosis) -> None:
         ...
 
+    def get_by_finding_ids(
+        self,
+        finding_ids: Collection[str],
+    ) -> tuple[Diagnosis, ...]:
+        """Return diagnoses containing any of the supplied finding IDs."""
+        ...
 
 class ExecutionEventRepository(Protocol):
     """Persistence contract for execution events."""
@@ -66,6 +76,13 @@ class ExecutionEventRepository(Protocol):
         ...
 
     def save(self, event: ExecutionEvent) -> None:
+        ...
+
+    def get_by_procedure_version_ids(
+        self,
+        procedure_version_ids: Collection[str],
+    ) -> tuple[ExecutionEvent, ...]:
+        """Return procedure application events for the supplied versions."""
         ...
 
 

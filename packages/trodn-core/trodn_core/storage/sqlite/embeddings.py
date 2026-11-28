@@ -1,4 +1,5 @@
 from datetime import datetime
+from contextlib import closing
 
 import numpy as np
 
@@ -21,7 +22,7 @@ class SQLiteEmbeddingRepository(EmbeddingRepository):
         if not np.isfinite(vector).all():
             raise ValueError("Embedding values cannot be represented as float32")
 
-        with self.database.connect() as connection:
+        with closing(self.database.connect()) as connection, connection:
             connection.execute(
                 """
                 INSERT INTO procedure_embeddings (
@@ -52,7 +53,7 @@ class SQLiteEmbeddingRepository(EmbeddingRepository):
     ) -> StoredEmbedding | None:
         """Retrieve an embedding by procedure version ID."""
 
-        with self.database.connect() as connection:
+        with closing(self.database.connect()) as connection:
             row = connection.execute(
                 """
                 SELECT *
@@ -70,7 +71,7 @@ class SQLiteEmbeddingRepository(EmbeddingRepository):
     def delete(self, procedure_version_id: str) -> None:
         """Delete an embedding explicitly."""
 
-        with self.database.connect() as connection:
+        with closing(self.database.connect()) as connection, connection:
             connection.execute(
                 """
                 DELETE FROM procedure_embeddings
@@ -82,7 +83,7 @@ class SQLiteEmbeddingRepository(EmbeddingRepository):
     def get_all(self) -> tuple[StoredEmbedding, ...]:
         """Retrieve all persisted procedure embeddings."""
 
-        with self.database.connect() as connection:
+        with closing(self.database.connect()) as connection:
             rows = connection.execute(
                 """
                 SELECT *

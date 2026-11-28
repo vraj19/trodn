@@ -52,7 +52,6 @@ def test_save_and_get_outcome(repositories, experience):
         experience_id=experience.id,
         status=OutcomeStatus.SUCCESS,
         summary="Task completed successfully.",
-        evaluator="test-evaluator",
     )
 
     repository.save(outcome)
@@ -68,19 +67,29 @@ def test_get_returns_none_for_missing_outcome(repositories):
     assert repository.get_by_experience_id("missing-id") is None
 
 
-def test_outcome_status_is_preserved(repositories, experience):
+@pytest.mark.parametrize(
+    "status",
+    [
+        OutcomeStatus.SUCCESS,
+        OutcomeStatus.FAILURE,
+        OutcomeStatus.PARTIAL_SUCCESS,
+        OutcomeStatus.CANCELLED,
+        OutcomeStatus.UNKNOWN,
+    ],
+)
+def test_outcome_status_is_preserved(repositories, experience, status):
     _, repository = repositories
 
     outcome = Outcome(
         experience_id=experience.id,
-        status=OutcomeStatus.PARTIAL_SUCCESS,
+        status=status,
     )
 
     repository.save(outcome)
 
     retrieved = repository.get_by_experience_id(experience.id)
 
-    assert retrieved.status == OutcomeStatus.PARTIAL_SUCCESS
+    assert retrieved.status == status
 
 
 def test_datetime_timezone_is_preserved(repositories, experience):
@@ -92,6 +101,7 @@ def test_datetime_timezone_is_preserved(repositories, experience):
 
     outcome = Outcome(
         experience_id=experience.id,
+        status=OutcomeStatus.SUCCESS,
         evaluated_at=evaluated_at,
     )
 
@@ -102,39 +112,20 @@ def test_datetime_timezone_is_preserved(repositories, experience):
     assert retrieved.evaluated_at == evaluated_at
 
 
-def test_evidence_event_ids_are_preserved(repositories, experience):
+def test_summary_is_preserved(repositories, experience):
     _, repository = repositories
 
     outcome = Outcome(
         experience_id=experience.id,
-        evidence_event_ids=("event-1", "event-2"),
+        status=OutcomeStatus.PARTIAL_SUCCESS,
+        summary="Some subtasks were incomplete.",
     )
 
     repository.save(outcome)
 
     retrieved = repository.get_by_experience_id(experience.id)
 
-    assert retrieved.evidence_event_ids == ("event-1", "event-2")
-
-
-def test_metrics_and_metadata_are_preserved(repositories, experience):
-    _, repository = repositories
-
-    outcome = Outcome(
-        experience_id=experience.id,
-        metrics={
-            "duration_seconds": 12.5,
-            "tool_calls": 3,
-        },
-        metadata={"model": "test-model"},
-    )
-
-    repository.save(outcome)
-
-    retrieved = repository.get_by_experience_id(experience.id)
-
-    assert dict(retrieved.metrics) == dict(outcome.metrics)
-    assert dict(retrieved.metadata) == dict(outcome.metadata)
+    assert retrieved.summary == outcome.summary
 
 
 def test_save_updates_existing_outcome(repositories, experience):
@@ -150,7 +141,6 @@ def test_save_updates_existing_outcome(repositories, experience):
         experience_id=experience.id,
         status=OutcomeStatus.SUCCESS,
         summary="Final evaluation",
-        evaluator="second-evaluator",
     )
 
     repository.save(first)
@@ -160,7 +150,6 @@ def test_save_updates_existing_outcome(repositories, experience):
 
     assert retrieved.status == OutcomeStatus.SUCCESS
     assert retrieved.summary == "Final evaluation"
-    assert retrieved.evaluator == "second-evaluator"
 
 
 def test_cannot_save_outcome_for_missing_experience(repositories):
@@ -178,15 +167,16 @@ def test_cannot_save_outcome_for_missing_experience(repositories):
 def test_default_outcome_values_are_preserved(repositories, experience):
     _, repository = repositories
 
-    outcome = Outcome(experience_id=experience.id)
+    outcome = Outcome(
+        experience_id=experience.id,
+        status=OutcomeStatus.SUCCESS,
+    )
 
     repository.save(outcome)
 
     retrieved = repository.get_by_experience_id(experience.id)
 
-    assert retrieved.status == OutcomeStatus.UNKNOWN
+    assert retrieved.status == OutcomeStatus.SUCCESS
     assert retrieved.summary is None
-    assert retrieved.evaluator is None
-    assert retrieved.evidence_event_ids == ()
-    assert dict(retrieved.metrics) == {}
-    assert dict(retrieved.metadata) == {}
+    assert retrieved.experience_id == experience.id
+    assert retrieved.evaluated_at.tzinfo is not None

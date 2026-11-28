@@ -2,7 +2,7 @@
 import json
 import sqlite3
 from datetime import datetime
-
+from contextlib import closing
 from trodn_core.learning.models import (
     LearningCycle,
     LearningCycleMetrics,
@@ -20,7 +20,7 @@ class SQLiteLearningCycleRepository(LearningCycleRepository):
         self.database = database
 
     def save(self, cycle: LearningCycle) -> None:
-        with self.database.connect() as connection:
+        with closing(self.database.connect()) as connection, connection:
             connection.execute(
                 """
                 INSERT INTO learning_cycles (
@@ -42,7 +42,7 @@ class SQLiteLearningCycleRepository(LearningCycleRepository):
             )
 
     def get(self, cycle_id: str) -> LearningCycle | None:
-        with self.database.connect() as connection:
+        with closing(self.database.connect()) as connection:
             row = connection.execute(
                 """
                 SELECT *
@@ -55,7 +55,7 @@ class SQLiteLearningCycleRepository(LearningCycleRepository):
         return self._to_cycle(row) if row is not None else None
 
     def update(self, cycle: LearningCycle) -> None:
-        with self.database.connect() as connection:
+        with closing(self.database.connect()) as connection, connection:
             cursor = connection.execute(
                 """
                 UPDATE learning_cycles

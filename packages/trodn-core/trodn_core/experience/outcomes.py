@@ -2,8 +2,6 @@
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
-from types import MappingProxyType
-from typing import Any, Mapping
 
 
 class OutcomeStatus(str, Enum):
@@ -19,31 +17,25 @@ class Outcome:
     """
     Represents the evaluated outcome of an experience.
 
-    Kept separate from execution events because an outcome
-    is an assessment of the complete execution.
+    An outcome is an assessment of the complete execution,
+    kept separate from execution events.
     """
 
     experience_id: str
-
-    status: OutcomeStatus = OutcomeStatus.UNKNOWN
-
-    summary: str | None = None
+    status: OutcomeStatus
 
     evaluated_at: datetime = field(
         default_factory=lambda: datetime.now(timezone.utc)
     )
 
-    evaluator: str | None = None
-
-    evidence_event_ids: tuple[str, ...] = ()
-
-    metrics: Mapping[str, float] = field(default_factory=dict)
-
-    metadata: Mapping[str, Any] = field(default_factory=dict)
+    summary: str | None = None
 
     def __post_init__(self) -> None:
         if not self.experience_id.strip():
             raise ValueError("experience_id must not be empty")
+
+        if not isinstance(self.status, OutcomeStatus):
+            raise ValueError("status must be an OutcomeStatus")
 
         if (
             not isinstance(self.evaluated_at, datetime)
@@ -51,21 +43,3 @@ class Outcome:
             or self.evaluated_at.utcoffset() is None
         ):
             raise ValueError("evaluated_at must be timezone-aware")
-
-        object.__setattr__(
-            self,
-            "evidence_event_ids",
-            tuple(self.evidence_event_ids),
-        )
-
-        object.__setattr__(
-            self,
-            "metrics",
-            MappingProxyType(dict(self.metrics)),
-        )
-
-        object.__setattr__(
-            self,
-            "metadata",
-            MappingProxyType(dict(self.metadata)),
-        )

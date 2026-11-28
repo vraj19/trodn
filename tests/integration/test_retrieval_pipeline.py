@@ -200,8 +200,8 @@ def test_validated_procedure_can_be_indexed_and_retrieved(tmp_path):
 
     assert serialized["total_candidates"] == 1
     assert (
-        serialized["procedures"][0]["version"]["id"]
-        == validated_version.id
+        serialized["procedures"][0]["version"]
+        == validated_version.version
     )
 
     prompt = result.to_prompt()

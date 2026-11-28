@@ -1,6 +1,6 @@
 
-import json
 from datetime import datetime
+from contextlib import closing
 
 from trodn_core.experience.outcomes import (
     Outcome,
@@ -17,40 +17,28 @@ class SQLiteOutcomeRepository(OutcomeRepository):
         self.database = database
 
     def save(self, outcome: Outcome) -> None:
-        """Insert or replace the canonical outcome for an experience."""
+        """Insert or update the canonical outcome for an experience."""
 
-        with self.database.connect() as connection:
+        with closing(self.database.connect()) as connection, connection:
             connection.execute(
                 """
                 INSERT INTO outcomes (
                     experience_id,
                     status,
                     summary,
-                    evaluated_at,
-                    evaluator,
-                    evidence_event_ids,
-                    metrics,
-                    metadata
+                    evaluated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?)
                 ON CONFLICT(experience_id) DO UPDATE SET
                     status = excluded.status,
                     summary = excluded.summary,
-                    evaluated_at = excluded.evaluated_at,
-                    evaluator = excluded.evaluator,
-                    evidence_event_ids = excluded.evidence_event_ids,
-                    metrics = excluded.metrics,
-                    metadata = excluded.metadata
+                    evaluated_at = excluded.evaluated_at
                 """,
                 (
                     outcome.experience_id,
                     outcome.status.value,
                     outcome.summary,
                     outcome.evaluated_at.isoformat(),
-                    outcome.evaluator,
-                    json.dumps(outcome.evidence_event_ids),
-                    json.dumps(dict(outcome.metrics)),
-                    json.dumps(dict(outcome.metadata)),
                 ),
             )
 
@@ -58,10 +46,14 @@ class SQLiteOutcomeRepository(OutcomeRepository):
         self,
         experience_id: str,
     ) -> Outcome | None:
-        with self.database.connect() as connection:
+        with closing(self.database.connect()) as connection:
             row = connection.execute(
                 """
-                SELECT *
+                SELECT
+                    experience_id,
+                    status,
+                    summary,
+                    evaluated_at
                 FROM outcomes
                 WHERE experience_id = ?
                 """,
@@ -79,10 +71,4 @@ class SQLiteOutcomeRepository(OutcomeRepository):
             evaluated_at=datetime.fromisoformat(
                 row["evaluated_at"]
             ),
-            evaluator=row["evaluator"],
-            evidence_event_ids=tuple(
-                json.loads(row["evidence_event_ids"])
-            ),
-            metrics=json.loads(row["metrics"]),
-            metadata=json.loads(row["metadata"]),
         )

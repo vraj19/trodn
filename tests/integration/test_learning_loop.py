@@ -12,8 +12,10 @@ from trodn_core.experience.outcomes import Outcome, OutcomeStatus
 from trodn_core.learning.coordinator import LearningCoordinator
 from trodn_core.learning.discovery import ExperienceDiscovery
 from trodn_core.learning.models import (
+    LearningAction,
     LearningCycle,
     LearningCycleStatus,
+    LearningDecision,
 )
 from trodn_core.procedures.extraction import ExtractionResult
 from trodn_core.procedures.models import (
@@ -33,8 +35,12 @@ from trodn_core.storage.sqlite.experiences import SQLiteExperienceRepository
 from trodn_core.storage.sqlite.events import SQLiteExecutionEventRepository
 from trodn_core.storage.sqlite.outcomes import SQLiteOutcomeRepository
 from trodn_core.storage.sqlite.procedures import SQLiteProcedureRepository
-from trodn_core.storage.sqlite.learning_claims import SQLiteLearningClaimRepository
-from trodn_core.storage.sqlite.learning_cycles import SQLiteLearningCycleRepository
+from trodn_core.storage.sqlite.learning_claims import (
+    SQLiteLearningClaimRepository,
+)
+from trodn_core.storage.sqlite.learning_cycles import (
+    SQLiteLearningCycleRepository,
+)
 from trodn_core.storage.sqlite.learning_cycle_experiences import (
     SQLiteLearningCycleExperienceRepository,
 )
@@ -150,6 +156,7 @@ def create_diagnosis(experience, description):
     finding = Finding(
         finding_type=FindingType.FAILURE,
         description=description,
+        code="test-code",
     )
 
     diagnosis = Diagnosis(
@@ -161,9 +168,71 @@ def create_diagnosis(experience, description):
     return diagnosis, finding
 
 
+class FakeRuleBasedGenerator:
+    def __init__(self, diagnoses=None):
+        self.diagnoses = diagnoses or {}
+        self.calls = []
+
+    async def generate(self, experience, events, outcome):
+        self.calls.append(experience.id)
+
+        diagnosis = self.diagnoses.get(experience.id)
+
+        if diagnosis is not None:
+            return diagnosis
+
+        return Diagnosis(
+            experience_id=experience.id,
+            summary="No actionable findings.",
+            findings=(),
+        )
+
+
+class FakeCompositeDiagnosisGenerator:
+    def __init__(self):
+        self.calls = []
+
+    async def generate(self, experience, events, outcome):
+        self.calls.append(experience.id)
+
+        raise AssertionError(
+            "Composite diagnosis should not be called in this test."
+        )
+
+
+class FakeLearningPolicy:
+    def __init__(self, decisions=None):
+        self.decisions = decisions or {}
+        self.calls = []
+
+    def assess(
+        self,
+        experience,
+        outcome,
+        diagnosis,
+        *,
+        llm_attempted=False,
+    ):
+        self.calls.append((experience.id, llm_attempted))
+
+        action = self.decisions.get(
+            experience.id,
+            LearningAction.EXTRACT,
+        )
+
+        return LearningDecision(
+            experience_id=experience.id,
+            action=action,
+            reasons=("Test learning decision.",),
+        )
+
+
 def create_coordinator(
     tmp_path,
     extraction_result,
+    *,
+    diagnoses=None,
+    decisions=None,
     use_default_validator=False,
 ):
     database = SQLiteDatabase(tmp_path / "trodn.db")
@@ -184,11 +253,17 @@ def create_coordinator(
 
     extractor = FakeExtractor(extraction_result)
     matcher = FakeMatcher()
+
     validator = (
         None if use_default_validator else FakeValidator()
     )
+
     indexer = FakeProcedureIndexer()
     semantic_index = FakeSemanticIndex()
+
+    rule_based_generator = FakeRuleBasedGenerator(diagnoses)
+    composite_diagnosis_generator = FakeCompositeDiagnosisGenerator()
+    learning_policy = FakeLearningPolicy(decisions)
 
     coordinator = LearningCoordinator(
         discovery=discovery,
@@ -199,11 +274,14 @@ def create_coordinator(
         procedure_repository=procedure_repository,
         extractor=extractor,
         matcher=matcher,
-        validator=validator,
         event_repository=event_repository,
         outcome_repository=outcome_repository,
         procedure_indexer=indexer,
         semantic_index=semantic_index,
+        rule_based_generator=rule_based_generator,
+        composite_diagnosis_generator=composite_diagnosis_generator,
+        learning_policy=learning_policy,
+        validator=validator,
     )
 
     return {
@@ -219,6 +297,9 @@ def create_coordinator(
         "extractor": extractor,
         "indexer": indexer,
         "semantic_index": semantic_index,
+        "rule_generator": rule_based_generator,
+        "composite_generator": composite_diagnosis_generator,
+        "policy": learning_policy,
     }
 
 
@@ -265,29 +346,36 @@ async def test_complete_learning_loop_with_independent_validation(tmp_path):
     components = create_coordinator(
         tmp_path,
         extraction_result,
+        diagnoses={
+            source_experience.id: source_diagnosis,
+        },
+        decisions={
+            source_experience.id: LearningAction.EXTRACT,
+        },
     )
 
-    # Persist the original execution and its diagnosis.
+    # Persist the original execution and its outcome.
     components["experiences"].save(source_experience)
-    components["diagnoses"].save(source_diagnosis)
 
-    first_cycle = LearningCycle()
+    components["outcomes"].save(
+        Outcome(
+            experience_id=source_experience.id,
+            status=OutcomeStatus.FAILURE,
+            summary="API requests repeatedly hit rate limits.",
+        )
+    )
 
-    first_result = await components["coordinator"].run(first_cycle)
+    # Cycle 1: discover the source experience and extract a procedure.
+    first_result = await components["coordinator"].run(
+        LearningCycle()
+    )
 
     assert first_result.status == LearningCycleStatus.COMPLETED
-
-    assert first_result.experience_ids == (
-        source_experience.id,
-    )
-
+    assert first_result.experience_ids == (source_experience.id,)
+    assert first_result.metrics.experiences_discovered == 1
     assert first_result.metrics.procedures_extracted == 1
 
-    # Retrieve the actual persisted procedure version.
-    stored_procedure = components["procedures"].get(
-        procedure.id
-    )
-
+    stored_procedure = components["procedures"].get(procedure.id)
     stored_version = components["procedures"].get_version(
         procedure_version.id
     )
@@ -311,17 +399,12 @@ async def test_complete_learning_loop_with_independent_validation(tmp_path):
         == (source_experience.id,)
     )
 
+    # Create an independent execution that applies the learned procedure.
     independent_experience = create_experience(
         "Recover from API rate limit using learned procedure"
     )
 
-    independent_diagnosis, _ = create_diagnosis(
-        independent_experience,
-        "API recovery procedure executed successfully.",
-    )
-
     components["experiences"].save(independent_experience)
-    components["diagnoses"].save(independent_diagnosis)
 
     application_event = ExecutionEvent(
         experience_id=independent_experience.id,
@@ -345,31 +428,27 @@ async def test_complete_learning_loop_with_independent_validation(tmp_path):
         )
     )
 
-    second_cycle = LearningCycle()
-
-    second_result = await components["coordinator"].run(second_cycle)
-
-    assert second_result.status == LearningCycleStatus.COMPLETED
-
-    assert second_result.experience_ids == (
-        independent_experience.id,
+    # Cycle 2: the application is not a new learning candidate,
+    # but it must still be collected as independent validation evidence.
+    second_result = await components["coordinator"].run(
+        LearningCycle()
     )
 
+    assert second_result.status == LearningCycleStatus.COMPLETED
+    assert second_result.experience_ids == ()
+    assert second_result.metrics.experiences_discovered == 0
+    assert second_result.metrics.experiences_claimed == 0
     assert second_result.metrics.versions_validated == 1
 
     # The validator must receive the independent execution,
     # never the original source experience.
-    received_evidence = (
-        components["validator"].received_evidence[0]
-    )
+    received_evidence = components["validator"].received_evidence[0]
 
     assert len(received_evidence) == 1
-
     assert (
         received_evidence[0].experience.id
         == independent_experience.id
     )
-
     assert (
         received_evidence[0].experience.id
         != source_experience.id
@@ -379,14 +458,11 @@ async def test_complete_learning_loop_with_independent_validation(tmp_path):
         procedure_version.id
     )
 
-    promoted_procedure = components["procedures"].get(
-        procedure.id
-    )
+    promoted_procedure = components["procedures"].get(procedure.id)
 
     assert validated_version.status == (
         ProcedureVersionStatus.VALIDATED
     )
-
     assert promoted_procedure.current_version == 1
 
     # Promotion refreshes the semantic index without regenerating embeddings.
@@ -395,16 +471,19 @@ async def test_complete_learning_loop_with_independent_validation(tmp_path):
     ]
     assert components["semantic_index"].refresh_count == 2
 
-    # Both experiences should have been processed.
+    # Only the original source execution was processed for learning.
     processed_ids = set(
         components["history"].get_processed_experience_ids()
     )
 
     assert source_experience.id in processed_ids
-    assert independent_experience.id in processed_ids
+    assert independent_experience.id not in processed_ids
 
-    # Verify the extractor was called once per learning cycle.
-    assert components["extractor"].calls == 2
+    # The independent execution never entered diagnosis or extraction.
+    assert components["rule_generator"].calls == [
+        source_experience.id,
+    ]
+    assert components["extractor"].calls == 1
 
 
 @pytest.mark.asyncio
@@ -451,6 +530,12 @@ async def test_default_validator_requires_independent_evidence_across_cycles(
     components = create_coordinator(
         tmp_path,
         extraction_result,
+        diagnoses={
+            source_experience.id: source_diagnosis,
+        },
+        decisions={
+            source_experience.id: LearningAction.EXTRACT,
+        },
         use_default_validator=True,
     )
 
@@ -462,7 +547,14 @@ async def test_default_validator_requires_independent_evidence_across_cycles(
     )
 
     components["experiences"].save(source_experience)
-    components["diagnoses"].save(source_diagnosis)
+
+    components["outcomes"].save(
+        Outcome(
+            experience_id=source_experience.id,
+            status=OutcomeStatus.FAILURE,
+            summary="API requests repeatedly hit rate limits.",
+        )
+    )
 
     # Cycle 1: extract the procedure from its source experience.
     first_result = await coordinator.run(LearningCycle())
@@ -517,6 +609,9 @@ async def test_default_validator_requires_independent_evidence_across_cycles(
         result = await coordinator.run(LearningCycle())
 
         assert result.status == LearningCycleStatus.COMPLETED
+        assert result.experience_ids == ()
+        assert result.metrics.experiences_discovered == 0
+        assert result.metrics.experiences_claimed == 0
 
         stored_version = components["procedures"].get_version(
             procedure_version.id
@@ -532,9 +627,6 @@ async def test_default_validator_requires_independent_evidence_across_cycles(
             assert stored_version.status == (
                 ProcedureVersionStatus.VALIDATED
             )
-
-        assert result.experience_ids == ()
-        assert result.metrics.experiences_discovered == 0
 
     assert stored_version.status == ProcedureVersionStatus.VALIDATED
 

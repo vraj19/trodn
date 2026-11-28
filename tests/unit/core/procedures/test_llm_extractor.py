@@ -37,11 +37,13 @@ def findings():
             finding_type=FindingType.SUCCESS,
             description="Retrying transient failures improved task completion.",
             evidence_event_ids=("event-1", "event-2"),
+            code="test code"
         ),
         Finding(
             finding_type=FindingType.INEFFICIENCY,
             description="The agent repeated the same failed request unnecessarily.",
             evidence_event_ids=("event-3",),
+            code="test code"
         ),
     )
 

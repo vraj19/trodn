@@ -1,6 +1,7 @@
 
 import sqlite3
-from datetime import datetime, timezone
+from dataclasses import replace
+from datetime import datetime, timezone, timedelta
 
 import pytest
 
@@ -148,3 +149,105 @@ def test_cannot_save_child_without_parent(repository):
 
     with pytest.raises(sqlite3.IntegrityError):
         repository.save(child)
+
+
+
+
+def test_update_experience(repository):
+    experience = Experience(
+        agent_id="agent-1",
+        task="Research a topic",
+        metadata={"source": "test"},
+    )
+    repository.save(experience)
+
+    completed_at = experience.started_at + timedelta(seconds=1)
+
+    updated = replace(
+        experience,
+        completed_at=completed_at,
+        metadata={
+            "source": "test",
+            "result": "completed",
+        },
+    )
+
+    repository.update(updated)
+
+    retrieved = repository.get(experience.id)
+
+    assert retrieved == updated
+    assert retrieved.completed_at == completed_at
+    assert retrieved.metadata == {
+        "source": "test",
+        "result": "completed",
+    }
+
+def test_update_preserves_existing_experience_id(
+    repository,
+):
+    experience = Experience(
+        agent_id="agent-1",
+        task="Research a topic",
+        metadata={"source": "test"},
+    )
+    repository.save(experience)
+
+    updated = replace(
+        experience,
+        completed_at=datetime.now(timezone.utc),
+    )
+
+    repository.update(updated)
+
+    retrieved = repository.get(experience.id)
+
+    assert retrieved.id == experience.id
+
+
+def test_update_does_not_insert_missing_experience(repository):
+    experience = Experience(
+        id="missing-experience",
+        agent_id="agent-1",
+        task="Missing experience",
+        started_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+    )
+    completed_at = experience.started_at.replace(
+        year=experience.started_at.year + 1
+    )
+    missing = replace(experience, completed_at=completed_at)
+
+    with pytest.raises(
+        ValueError,
+        match="Experience not found",
+    ):
+        repository.update(missing)
+
+    assert repository.get("missing-experience") is None
+
+
+def test_update_can_set_completed_at_back_to_none(
+    repository,
+):
+    experience = Experience(
+        agent_id="agent-1",
+        task="Research a topic",
+        metadata={"source": "test"},
+    )
+    repository.save(experience)
+
+    completed = replace(
+        experience,
+        completed_at=datetime.now(timezone.utc),
+    )
+    repository.update(completed)
+
+    reopened = replace(
+        completed,
+        completed_at=None,
+    )
+    repository.update(reopened)
+
+    retrieved = repository.get(experience.id)
+
+    assert retrieved.completed_at is None

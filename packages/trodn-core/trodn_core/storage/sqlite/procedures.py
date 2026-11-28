@@ -1,7 +1,7 @@
 import json
 import re
 from datetime import datetime
-
+from contextlib import closing
 from trodn_core.procedures.models import (
     Procedure,
     ProcedureOrigin,
@@ -26,7 +26,7 @@ class SQLiteProcedureRepository(ProcedureRepository):
     def save(self, procedure: Procedure) -> None:
         """Insert a new procedure."""
 
-        with self.database.connect() as connection:
+        with closing(self.database.connect()) as connection, connection:
             connection.execute(
                 """
                 INSERT INTO procedures (
@@ -52,7 +52,7 @@ class SQLiteProcedureRepository(ProcedureRepository):
     def update(self, procedure: Procedure) -> None:
         """Update an existing procedure."""
 
-        with self.database.connect() as connection:
+        with closing(self.database.connect()) as connection, connection:
             cursor = connection.execute(
                 """
                 UPDATE procedures
@@ -79,7 +79,7 @@ class SQLiteProcedureRepository(ProcedureRepository):
     def update_version(self, version: ProcedureVersion) -> None:
         """Update an existing procedure version."""
 
-        with self.database.connect() as connection:
+        with closing(self.database.connect()) as connection, connection:
             cursor = connection.execute(
                 """
                 UPDATE procedure_versions
@@ -95,7 +95,7 @@ class SQLiteProcedureRepository(ProcedureRepository):
                 )
 
     def get(self, procedure_id: str) -> Procedure | None:
-        with self.database.connect() as connection:
+        with closing(self.database.connect()) as connection:
             row = connection.execute(
                 """
                 SELECT *
@@ -114,7 +114,7 @@ class SQLiteProcedureRepository(ProcedureRepository):
         self,
         version_id: str,
     ) -> ProcedureVersion | None:
-        with self.database.connect() as connection:
+        with closing(self.database.connect()) as connection:
             row = connection.execute(
                 """
                 SELECT *
@@ -143,7 +143,7 @@ class SQLiteProcedureRepository(ProcedureRepository):
         self,
         procedure_id: str,
     ) -> tuple[ProcedureVersion, ...]:
-        with self.database.connect() as connection:
+        with closing(self.database.connect()) as connection:
             rows = connection.execute(
                 """
                 SELECT *
@@ -188,7 +188,7 @@ class SQLiteProcedureRepository(ProcedureRepository):
         self,
         status: ProcedureVersionStatus,
     ) -> tuple[ProcedureVersion, ...]:
-        with self.database.connect() as connection:
+        with closing(self.database.connect()) as connection:
             rows = connection.execute(
                 """
                 SELECT *
@@ -220,7 +220,7 @@ class SQLiteProcedureRepository(ProcedureRepository):
 
 
     def get_all(self) -> tuple[Procedure, ...]:
-        with self.database.connect() as connection:
+        with closing(self.database.connect()) as connection:
             rows = connection.execute(
                 "SELECT * FROM procedures ORDER BY created_at, id"
             ).fetchall()
@@ -255,7 +255,7 @@ class SQLiteProcedureRepository(ProcedureRepository):
         fts_query = " OR ".join(f'"{term}"' for term in terms)
         status_placeholders = ", ".join("?" for _ in statuses)
 
-        with self.database.connect() as connection:
+        with closing(self.database.connect()) as connection:
             rows = connection.execute(
                 f"""
                 SELECT procedure_versions.*
@@ -319,7 +319,7 @@ class SQLiteProcedureRepository(ProcedureRepository):
 
         search_content = build_procedure_text(procedure, version)
 
-        with self.database.connect() as connection:
+        with closing(self.database.connect()) as connection, connection:
             connection.execute(
                 """
                 INSERT INTO procedure_versions (

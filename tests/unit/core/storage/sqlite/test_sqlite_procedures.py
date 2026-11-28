@@ -516,3 +516,17 @@ def test_save_version_does_not_create_embedding(
         ).fetchone()
 
     assert row is None
+
+def test_save_and_get_procedure_with_no_validated_version(repository):
+    procedure = Procedure(
+        name="Research procedure",
+        description="A reusable research strategy",
+        current_version=0,
+    )
+
+    repository.save(procedure)
+
+    retrieved = repository.get(procedure.id)
+
+    assert retrieved is not None
+    assert retrieved.current_version == 0

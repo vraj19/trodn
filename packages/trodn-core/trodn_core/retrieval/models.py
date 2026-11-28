@@ -1,50 +1,30 @@
 
+from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
+from math import isfinite
+from typing import Any
 
-from trodn_core.procedures.models import (
-    Procedure,
-    ProcedureVersion,
-)
+from trodn_core.procedures.models import Procedure, ProcedureVersion
 
+from typing import TYPE_CHECKING, Any
 
-def _to_json_compatible(value):
-    """Convert supported Python values into JSON-compatible values."""
-
-    if isinstance(value, Enum):
-        return value.value
-
-    if isinstance(value, datetime):
-        return value.isoformat()
-
-    if isinstance(value, dict):
-        return {
-            str(key): _to_json_compatible(item)
-            for key, item in value.items()
-        }
-
-    if isinstance(value, (list, tuple, set)):
-        return [_to_json_compatible(item) for item in value]
-
-    if value is None or isinstance(value, (str, int, float, bool)):
-        return value
-
-    raise TypeError(
-        f"Unsupported value for JSON serialization: {type(value).__name__}"
-    )
+if TYPE_CHECKING:
+    from trodn_core.retrieval.selection import SelectionAssessment
 
 
 class ReuseDecision(str, Enum):
     REUSE = "reuse"
     EXPLORE = "explore"
     REVIEW = "review"
+    NOT_APPLICABLE = "not_applicable"
 
 
 @dataclass(frozen=True, slots=True)
 class ApplicabilityAssessment:
     decision: ReuseDecision
-    reasons: tuple[str, ...]
+    reasons: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "reasons", tuple(self.reasons))
@@ -52,21 +32,22 @@ class ApplicabilityAssessment:
 
 @dataclass(frozen=True, slots=True)
 class RetrievalQuery:
-    """Describes the task for which reusable knowledge is requested."""
-
     task_description: str
     agent_id: str | None = None
     task_type: str | None = None
-    context: dict = field(default_factory=dict)
+    context: dict[str, Any] = field(default_factory=dict)
     max_results: int = 5
 
     def __post_init__(self) -> None:
         if not self.task_description.strip():
-            raise ValueError("task_description must not be empty")
+            raise ValueError("task_description cannot be empty")
+
         if self.agent_id is not None and not self.agent_id.strip():
-            raise ValueError("agent_id must not be empty")
+            raise ValueError("agent_id cannot be empty")
+
         if self.task_type is not None and not self.task_type.strip():
-            raise ValueError("task_type must not be empty")
+            raise ValueError("task_type cannot be empty")
+
         if self.max_results < 1:
             raise ValueError("max_results must be >= 1")
 
@@ -75,39 +56,46 @@ class RetrievalQuery:
 
 @dataclass(frozen=True, slots=True)
 class RetrievedProcedure:
-    """A retrieved procedure with ranking and applicability signals."""
-
     procedure: Procedure
     version: ProcedureVersion
-
     rrf_score: float = 0.0
     keyword_rank: int | None = None
     semantic_rank: int | None = None
+    semantic_similarity: float | None = None
     applicability: ApplicabilityAssessment | None = None
-
+    selection: SelectionAssessment | None = None
     retrieved_at: datetime = field(
         default_factory=lambda: datetime.now(timezone.utc)
     )
-
+    
     def __post_init__(self) -> None:
         if self.version.procedure_id != self.procedure.id:
             raise ValueError(
                 "Procedure version does not belong to procedure"
             )
 
-        if not 0.0 <= self.rrf_score <= 1.0:
-            raise ValueError("rrf_score must be between 0 and 1")
+        if not isfinite(self.rrf_score) or not 0.0 <= self.rrf_score <= 1.0:
+            raise ValueError("rrf_score must be finite and between 0 and 1")
 
-        for name in ("keyword_rank", "semantic_rank"):
-            rank = getattr(self, name)
-            if rank is not None and rank < 1:
-                raise ValueError(f"{name} must be >= 1")
+        if self.semantic_similarity is not None:
+            if not isfinite(self.semantic_similarity):
+                raise ValueError("semantic_similarity must be finite")
+
+        if self.keyword_rank is not None and self.keyword_rank < 1:
+            raise ValueError("keyword_rank must be >= 1")
+
+        if self.semantic_rank is not None and self.semantic_rank < 1:
+            raise ValueError("semantic_rank must be >= 1")
+
+        if (
+            self.retrieved_at.tzinfo is None
+            or self.retrieved_at.utcoffset() is None
+        ):
+            raise ValueError("retrieved_at must be timezone-aware")
 
 
 @dataclass(frozen=True, slots=True)
 class RetrievalResult:
-    """Structured, framework-neutral result of procedure retrieval."""
-
     query: RetrievalQuery
     procedures: tuple[RetrievedProcedure, ...] = ()
     total_candidates: int = 0
@@ -117,120 +105,132 @@ class RetrievalResult:
 
         if self.total_candidates < len(self.procedures):
             raise ValueError(
-                "total_candidates cannot be smaller than returned procedures"
+                "total_candidates cannot be less than returned procedures"
             )
 
     @property
     def has_results(self) -> bool:
         return bool(self.procedures)
 
-    def to_dict(self) -> dict:
-        """Return a JSON-serializable representation for agent ingestion."""
-
+    def to_dict(self) -> dict[str, Any]:
         return {
             "query": {
                 "task_description": self.query.task_description,
                 "agent_id": self.query.agent_id,
                 "task_type": self.query.task_type,
-                "context": _to_json_compatible(self.query.context),
+                "context": self.query.context,
+                "max_results": self.query.max_results,
             },
             "total_candidates": self.total_candidates,
             "procedures": [
                 {
-                    "procedure": {
-                        "id": item.procedure.id,
-                        "name": item.procedure.name,
-                        "description": item.procedure.description,
-                        "origin": item.procedure.origin.value,
-                    },
-                    "version": {
-                        "id": item.version.id,
-                        "number": item.version.version,
-                        "instructions": [
-                            {
-                                "instruction": step.instruction,
-                                "condition": step.condition,
-                                "expected_result": step.expected_result,
-                            }
-                            for step in item.version.steps
-                        ],
-                        "applicability": list(item.version.applicability),
-                        "preconditions": list(item.version.preconditions),
-                        "expected_outcomes": list(
-                            item.version.expected_outcomes
-                        ),
-                        "constraints": list(item.version.constraints),
-                        "warnings": list(item.version.warnings),
-                    },
-                    "ranking": {
-                        "rrf_score": item.rrf_score,
-                        "keyword_rank": item.keyword_rank,
-                        "semantic_rank": item.semantic_rank,
-                    },
-                    "applicability_assessment": (
+                    "procedure_id": item.procedure.id,
+                    "procedure_name": item.procedure.name,
+                    "version_id": item.version.id,
+                    "version": item.version.version,
+                    "rrf_score": item.rrf_score,
+                    "keyword_rank": item.keyword_rank,
+                    "semantic_rank": item.semantic_rank,
+                    "semantic_similarity": item.semantic_similarity,
+                    "applicability": (
                         {
                             "decision": item.applicability.decision.value,
-                            "reasons": list(item.applicability.reasons),
+                            "reasons": item.applicability.reasons,
                         }
                         if item.applicability is not None
                         else None
                     ),
+                    "steps": [
+                        {
+                            "instruction": step.instruction,
+                            "condition": step.condition,
+                            "expected_result": step.expected_result,
+                        }
+                        for step in item.version.steps
+                    ],
+                    "selection": (
+                        {
+                            "score": item.selection.score,
+                            "relevance_score": item.selection.relevance_score,
+                            "reliability_score": item.selection.reliability_score,
+                            "applicability_score": item.selection.applicability_score,
+                            "suggested_decision": item.selection.suggested_decision.value,
+                            "tier": item.selection.tier.value,
+                            "reliability_mean": item.selection.reliability_mean,
+                            "reliability_lower_bound": (
+                                item.selection.reliability_lower_bound
+                            ),
+                            "reliability_runs": item.selection.reliability_runs,
+                            "reasons": item.selection.reasons,
+                        }
+                        if item.selection is not None
+                        else None
+                    ),
+                    "retrieved_at": item.retrieved_at.isoformat(),
                 }
                 for item in self.procedures
             ],
+            
         }
 
     def to_prompt(self) -> str:
-        """Render retrieved procedures as prompt-ready agent context."""
-
         if not self.procedures:
-            return "No reusable procedures were retrieved."
+            return "No relevant procedures were found."
 
         sections = [
-            "Retrieved procedural knowledge",
-            "The following procedures are suggestions, not execution commands.",
-            "The agent developer controls whether and how they are used.",
+            "The following validated procedures may help with the task.",
+            "Treat them as guidance, not unconditional commands.",
         ]
 
         for index, item in enumerate(self.procedures, start=1):
+            procedure = item.procedure
             version = item.version
 
-            sections.extend(
-                [
-                    "",
-                    f"## {index}. {item.procedure.name}",
-                    item.procedure.description,
-                    f"Version: {version.version}",
-                    f"RRF score: {item.rrf_score:.6f}",
-                    f"Keyword rank: {item.keyword_rank}",
-                    f"Semantic rank: {item.semantic_rank}",
-                ]
+            sections.append(
+                f"\n## Procedure {index}: {procedure.name}"
+                f"\nVersion: {version.version}"
+                f"\nDescription: {procedure.description}"
+                f"\nRetrieval score: {item.rrf_score:.4f}"
             )
 
             if item.applicability is not None:
                 sections.append(
-                    f"Applicability decision: "
-                    f"{item.applicability.decision.value.upper()}"
+                    f"Applicability: {item.applicability.decision.value}"
                 )
                 sections.extend(
-                    f"Assessment: {reason}"
+                    f"- {reason}"
                     for reason in item.applicability.reasons
                 )
 
-            for heading, values in (
-                ("Applicable to", version.applicability),
-                ("Preconditions", version.preconditions),
-                ("Expected outcomes", version.expected_outcomes),
-                ("Constraints", version.constraints),
-                ("Warnings", version.warnings),
-            ):
-                if values:
-                    sections.append(f"{heading}:")
-                    sections.extend(f"- {value}" for value in values)
+            if item.selection is not None:
+                selection = item.selection
 
-            sections.append("Instructions:")
-            for step_number, step in enumerate(version.steps, start=1):
-                sections.append(f"{step_number}. {step.instruction}")
+                usage_guidance = {
+                    "use": "Suitable for reuse, subject to the agent's task context.",
+                    "suggest": "Consider this procedure, but review before applying.",
+                    "ignore": "Do not use this procedure for the current task.",
+                }[selection.tier.value]
+
+                sections.append(
+                    f"\nSelection tier: {selection.tier.value.upper()}"
+                    f"\nSuggested decision: {selection.suggested_decision.value}"
+                    f"\nUsage guidance: {usage_guidance}"
+                    f"\nSelection score: {selection.score:.4f}"
+                    f"\nReliability mean: {selection.reliability_mean:.3f}"
+                    f"\nReliability lower bound: "
+                    f"{selection.reliability_lower_bound:.3f}"
+                    f"\nAttributed runs: {selection.reliability_runs}"
+                )
+
+                sections.extend(
+                    f"- {reason}"
+                    for reason in selection.reasons
+                )
+
+            sections.append("\nSteps:")
+
+            for step_index, step in enumerate(version.steps, start=1):
+                sections.append(f"{step_index}. {step.instruction}")
 
                 if step.condition:
                     sections.append(f"   Condition: {step.condition}")

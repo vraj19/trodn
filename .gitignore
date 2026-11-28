@@ -70,3 +70,10 @@ temp/
 data/
 *.pkl
 *.pickle
+
+# Python tooling
+.ruff_cache/
+.mypy_cache/
+
+# Coverage
+.coverage.*

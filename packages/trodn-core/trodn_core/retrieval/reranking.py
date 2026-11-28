@@ -1,5 +1,5 @@
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from trodn_core.retrieval.models import RetrievedProcedure
 
@@ -22,7 +22,11 @@ def reciprocal_rank_fusion(
     semantic_results: tuple[RetrievedProcedure, ...],
     k: int = DEFAULT_RRF_K,
 ) -> tuple[RerankedProcedure, ...]:
-    """Fuse keyword and semantic rankings using RRF."""
+    """Fuse keyword and semantic rankings using reciprocal rank fusion.
+
+    Preserves semantic similarity when a procedure appears in both
+    result sets, regardless of which result set is processed first.
+    """
 
     if k < 1:
         raise ValueError("k must be >= 1")
@@ -50,7 +54,16 @@ def reciprocal_rank_fusion(
         if version_id in semantic_ranks:
             continue
 
-        candidates.setdefault(version_id, result)
+        existing = candidates.get(version_id)
+
+        if existing is None:
+            candidates[version_id] = result
+        else:
+            candidates[version_id] = replace(
+                existing,
+                semantic_similarity=result.semantic_similarity,
+            )
+
         semantic_ranks[version_id] = rank
         scores[version_id] = scores.get(version_id, 0.0) + (
             1.0 / (k + rank)

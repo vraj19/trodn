@@ -1,5 +1,5 @@
-from trodn_integrations.embeddings.sentence_transformers import (
-    SentenceTransformersEmbeddingProvider,
+from trodn_integrations.embeddings.openai import (
+    OpenAIEmbeddingProvider,
 )
 
-__all__ = ["SentenceTransformersEmbeddingProvider"]
+__all__ = ["OpenAIEmbeddingProvider"]

@@ -3,7 +3,7 @@ import re
 import sqlite3
 from pathlib import Path
 from uuid import uuid4
-
+from contextlib import closing
 
 class SQLiteDatabase:
     """Manages SQLite connections and schema migrations."""
@@ -61,7 +61,7 @@ class SQLiteDatabase:
 
         self.migrations_dir.mkdir(parents=True, exist_ok=True)
 
-        with self.connect() as connection:
+        with closing(self.connect()) as connection:
             connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -104,7 +104,7 @@ class SQLiteDatabase:
     def _apply_migrations(self) -> None:
         migrations = self._discover_migrations()
 
-        with self.connect() as connection:
+        with closing(self.connect()) as connection:
             applied_versions = {
                 row["version"]
                 for row in connection.execute(

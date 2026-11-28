@@ -120,18 +120,25 @@ def test_deprecate_rejects_already_deprecated_version():
 
 
 def test_update_current_version():
-    procedure = create_procedure()
+    procedure = Procedure(
+        id="procedure-1",
+        name="Test procedure",
+        description="Test description",
+        current_version=0,
+    )
 
-    version = create_version(
-        procedure.id,
-        version=2,
+    version = ProcedureVersion(
+        id="version-1",
+        procedure_id=procedure.id,
+        version=1,
+        steps=(ProcedureStep(instruction="Execute the task"),),
         status=ProcedureVersionStatus.VALIDATED,
     )
 
     updated = update_current_version(procedure, version)
 
-    assert updated.current_version == 2
-    assert procedure.current_version == 1
+    assert updated.current_version == 1
+    assert procedure.current_version == 0
 
 
 def test_update_current_version_rejects_unvalidated_version():

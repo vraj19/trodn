@@ -9,6 +9,8 @@ CREATE TABLE execution_events (
     event_type TEXT NOT NULL,
     name TEXT NOT NULL,
 
+    procedure_version_id TEXT,
+
     occurred_at TEXT NOT NULL,
 
     input TEXT NOT NULL DEFAULT '{}',
@@ -30,3 +32,6 @@ CREATE INDEX idx_execution_events_event_type
 
 CREATE INDEX idx_execution_events_occurred_at
     ON execution_events(occurred_at);
+
+CREATE INDEX idx_execution_events_procedure_version
+    ON execution_events(procedure_version_id, experience_id);

@@ -1,0 +1,18 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "trodn-sdk"
+version = "0.1.0"
+description = "Public Python SDK for Trodn agent learning infrastructure"
+requires-python = ">=3.10"
+authors = [{ name = "Viraj E", email = "vraj.vr10@gmail.com" }]
+
+dependencies = [
+    "trodn-core>=0.1,<0.2",
+    "trodn-integrations>=0.1,<0.2",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["trodn"]

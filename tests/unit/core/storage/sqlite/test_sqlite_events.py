@@ -322,3 +322,115 @@ def test_get_by_name_returns_matching_events_in_sequence_order(tmp_path):
     result = repository.get_by_name("procedure_applied")
 
     assert result == (second, first)
+
+
+
+
+from trodn_core.experience.events import (
+    PROCEDURE_APPLIED_EVENT_NAME,
+)
+
+
+def test_save_persists_procedure_version_id(
+    repositories,
+    experience,
+):
+    _, repository = repositories
+
+    event = ExecutionEvent(
+        experience_id=experience.id,
+        agent_id="agent-1",
+        sequence_number=0,
+        event_type=EventType.OBSERVATION,
+        name=PROCEDURE_APPLIED_EVENT_NAME,
+        input={
+            "procedure_version_id": "version-1",
+            "followed": True,
+        },
+    )
+
+    repository.save(event)
+
+    with repository.database.connect() as connection:
+        row = connection.execute(
+            """
+            SELECT procedure_version_id
+            FROM execution_events
+            WHERE id = ?
+            """,
+            (event.id,),
+        ).fetchone()
+
+    assert row["procedure_version_id"] == "version-1"
+
+
+def test_get_by_procedure_version_ids(repositories):
+    experience_repository, repository = repositories
+
+    events = []
+
+    for index, version_id in enumerate(
+        ("version-1", "version-2", "version-1")
+    ):
+        item = Experience(
+            agent_id="agent-1",
+            task=f"Task {index}",
+        )
+        experience_repository.save(item)
+
+        event = ExecutionEvent(
+            experience_id=item.id,
+            agent_id="agent-1",
+            sequence_number=0,
+            event_type=EventType.OBSERVATION,
+            name=PROCEDURE_APPLIED_EVENT_NAME,
+            input={
+                "procedure_version_id": version_id,
+                "followed": True,
+            },
+        )
+
+        repository.save(event)
+        events.append(event)
+
+    result = repository.get_by_procedure_version_ids(
+        ("version-1",)
+    )
+
+    assert len(result) == 2
+    assert {event.id for event in result} == {
+        events[0].id,
+        events[2].id,
+    }
+    assert all(
+        event.procedure_version_id == "version-1"
+        for event in result
+    )
+
+
+def test_get_by_procedure_version_ids_empty(repositories):
+    _, repository = repositories
+
+    assert repository.get_by_procedure_version_ids(()) == ()
+
+
+def test_non_application_event_has_no_procedure_version(
+    repositories,
+    experience,
+):
+    _, repository = repositories
+
+    event = ExecutionEvent(
+        experience_id=experience.id,
+        agent_id="agent-1",
+        sequence_number=0,
+        event_type=EventType.ACTION,
+        name="execute_query",
+    )
+
+    repository.save(event)
+
+    result = repository.get(event.id)
+
+    assert result is not None
+    assert result.procedure_version_id is None

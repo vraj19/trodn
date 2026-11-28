@@ -63,7 +63,8 @@ class Procedure:
 
     origin: ProcedureOrigin = ProcedureOrigin.LEARNED
 
-    current_version: int = 1
+    # 0 means no validated version exists yet.
+    current_version: int = 0
 
     created_at: datetime = field(default_factory=utc_now)
 
@@ -77,9 +78,9 @@ class Procedure:
         if (
             isinstance(self.current_version, bool)
             or not isinstance(self.current_version, int)
-            or self.current_version < 1
+            or self.current_version < 0
         ):
-            raise ValueError("current_version must be an integer >= 1")
+            raise ValueError("current_version must be an integer >= 0")
 
         if (
             not isinstance(self.created_at, datetime)

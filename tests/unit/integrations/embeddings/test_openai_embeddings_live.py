@@ -1,9 +1,14 @@
 
+import math
+
 import pytest
 
-from trodn_integrations.embeddings.sentence_transformers import (
-    SentenceTransformersEmbeddingProvider,
+from trodn_integrations.embeddings.openai import (
+    OpenAIEmbeddingProvider,
 )
+from dotenv import load_dotenv
+
+load_dotenv()
 
 
 pytestmark = pytest.mark.live
@@ -11,8 +16,8 @@ pytestmark = pytest.mark.live
 
 @pytest.fixture(scope="module")
 def embedding_provider():
-    return SentenceTransformersEmbeddingProvider(
-        model="all-MiniLM-L6-v2",
+    return OpenAIEmbeddingProvider(
+        model="text-embedding-3-small",
         batch_size=16,
     )
 
@@ -25,10 +30,7 @@ def test_real_query_embedding(embedding_provider):
     assert isinstance(result, tuple)
     assert len(result) == embedding_provider.dimensions
     assert all(isinstance(value, float) for value in result)
-    assert all(
-        __import__("math").isfinite(value)
-        for value in result
-    )
+    assert all(math.isfinite(value) for value in result)
 
 
 def test_real_document_embeddings(embedding_provider):
@@ -44,7 +46,4 @@ def test_real_document_embeddings(embedding_provider):
     for embedding in results:
         assert isinstance(embedding, tuple)
         assert len(embedding) == embedding_provider.dimensions
-        assert all(
-            __import__("math").isfinite(value)
-            for value in embedding
-        )
+        assert all(math.isfinite(value) for value in embedding)

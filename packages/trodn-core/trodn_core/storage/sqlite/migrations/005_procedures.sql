@@ -6,7 +6,7 @@ CREATE TABLE procedures (
     description TEXT NOT NULL,
 
     origin TEXT NOT NULL,
-    current_version INTEGER NOT NULL DEFAULT 1,
+    current_version INTEGER NOT NULL DEFAULT 0,
 
     created_at TEXT NOT NULL
 );

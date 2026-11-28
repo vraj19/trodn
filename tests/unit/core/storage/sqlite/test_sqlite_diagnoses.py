@@ -69,12 +69,14 @@ def test_save_and_retrieve_findings(repositories, experience):
             description="Tool returned expected output.",
             source=FindingSource.OBSERVED,
             evidence_event_ids=("event-1",),
+            code="test-code",
         ),
         Finding(
             finding_type=FindingType.INEFFICIENCY,
             description="Agent made redundant tool calls.",
             source=FindingSource.INFERRED,
             confidence=0.85,
+            code="test-code",
         ),
     )
 
@@ -195,10 +197,12 @@ def test_findings_order_is_preserved(repositories, experience):
         Finding(
             finding_type=FindingType.FAILURE,
             description="First finding",
+            code="test-code",
         ),
         Finding(
             finding_type=FindingType.SUCCESS,
             description="Second finding",
+            code="test-code",
         ),
     )
 
@@ -238,6 +242,7 @@ def test_save_rolls_back_diagnosis_when_finding_insert_fails(
                 id="duplicate-finding",
                 finding_type=FindingType.SUCCESS,
                 description="Existing finding",
+                code="test-code",
             ),
         ),
     )
@@ -252,6 +257,7 @@ def test_save_rolls_back_diagnosis_when_finding_insert_fails(
                 id="duplicate-finding",
                 finding_type=FindingType.FAILURE,
                 description="Duplicate finding ID",
+                code="test-code",
             ),
         ),
     )
@@ -261,3 +267,145 @@ def test_save_rolls_back_diagnosis_when_finding_insert_fails(
 
     assert repository.get(failing.id) is None
     assert repository.get(existing.id) == existing
+
+
+def test_get_by_finding_ids_returns_matching_diagnoses(
+    repositories,
+    experience,
+):
+    _, repository = repositories
+
+    diagnosis = Diagnosis(
+        experience_id=experience.id,
+        findings=(
+            Finding(
+                finding_type=FindingType.SUCCESS,
+                description="First finding",
+                code="test-code",
+            ),
+            Finding(
+                finding_type=FindingType.FAILURE,
+                description="Second finding",
+                code="test-code",
+            ),
+        ),
+    )
+
+    repository.save(diagnosis)
+
+    finding_id = diagnosis.findings[0].id
+
+    results = repository.get_by_finding_ids((finding_id,))
+
+    assert len(results) == 1
+    assert results[0].id == diagnosis.id
+    assert results[0].experience_id == experience.id
+
+
+def test_get_by_finding_ids_returns_complete_diagnosis(
+    repositories,
+    experience,
+):
+    _, repository = repositories
+
+    diagnosis = Diagnosis(
+        experience_id=experience.id,
+        findings=(
+            Finding(
+                finding_type=FindingType.SUCCESS,
+                description="First finding",
+                code="test-code",
+            ),
+            Finding(
+                finding_type=FindingType.FAILURE,
+                description="Second finding",
+                code="test-code",
+            ),
+        ),
+    )
+
+    repository.save(diagnosis)
+
+    finding_id = diagnosis.findings[0].id
+
+    results = repository.get_by_finding_ids((finding_id,))
+
+    assert len(results) == 1
+    assert results[0].findings == diagnosis.findings
+
+
+def test_get_by_finding_ids_deduplicates_diagnoses(
+    repositories,
+    experience,
+):
+    _, repository = repositories
+
+    diagnosis = Diagnosis(
+        experience_id=experience.id,
+        findings=(
+            Finding(
+                finding_type=FindingType.SUCCESS,
+                description="First finding",
+                code="test-code",
+            ),
+            Finding(
+                finding_type=FindingType.FAILURE,
+                description="Second finding",
+                code="test-code",
+            ),
+        ),
+    )
+
+    repository.save(diagnosis)
+
+    finding_ids = tuple(
+        finding.id for finding in diagnosis.findings
+    )
+
+    results = repository.get_by_finding_ids(finding_ids)
+
+    assert len(results) == 1
+    assert results[0].id == diagnosis.id
+
+
+def test_get_by_finding_ids_returns_empty_for_unknown_ids(repositories):
+    _, repository = repositories
+
+    results = repository.get_by_finding_ids(("unknown-finding",))
+
+    assert results == ()
+
+
+def test_get_by_finding_ids_returns_empty_for_empty_input(repositories):
+    _, repository = repositories
+
+    assert repository.get_by_finding_ids(()) == ()
+
+
+def test_get_by_finding_ids_deduplicates_input(
+    repositories,
+    experience,
+):
+    _, repository = repositories
+
+    diagnosis = Diagnosis(
+        experience_id=experience.id,
+        findings=(
+            Finding(
+                finding_type=FindingType.SUCCESS,
+                description="First finding",
+                code="test-code",
+            ),
+        ),
+    )
+
+    repository.save(diagnosis)
+
+    finding_id = diagnosis.findings[0].id
+
+    results = repository.get_by_finding_ids(
+        (finding_id, finding_id)
+    )
+
+    assert len(results) == 1
+    assert results[0].id == diagnosis.id

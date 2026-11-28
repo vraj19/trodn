@@ -7,6 +7,7 @@ CREATE TABLE learning_cycle_experiences (
             processing_status IN (
                 'discovered',
                 'processed',
+                'skipped',
                 'failed'
             )
         ),

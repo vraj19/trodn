@@ -1,7 +1,8 @@
 
 import json
 from datetime import datetime
-
+from contextlib import closing
+from collections.abc import Collection
 from trodn_core.diagnosis.models import (
     Diagnosis,
     Finding,
@@ -21,7 +22,7 @@ class SQLiteDiagnosisRepository(DiagnosisRepository):
     def save(self, diagnosis: Diagnosis) -> None:
         """Persist a diagnosis and its findings atomically."""
 
-        with self.database.connect() as connection:
+        with closing(self.database.connect()) as connection, connection:
             connection.execute(
                 """
                 INSERT INTO diagnoses (
@@ -52,11 +53,12 @@ class SQLiteDiagnosisRepository(DiagnosisRepository):
                     position,
                     finding_type,
                     description,
+                    code,
                     source,
                     confidence,
                     evidence_event_ids
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
                     (
@@ -65,18 +67,17 @@ class SQLiteDiagnosisRepository(DiagnosisRepository):
                         position,
                         finding.finding_type.value,
                         finding.description,
+                        finding.code,
                         finding.source.value,
                         finding.confidence,
                         json.dumps(finding.evidence_event_ids),
                     )
-                    for position, finding in enumerate(
-                        diagnosis.findings
-                    )
+                    for position, finding in enumerate(diagnosis.findings)
                 ],
             )
 
     def get(self, diagnosis_id: str) -> Diagnosis | None:
-        with self.database.connect() as connection:
+        with closing(self.database.connect()) as connection:
             row = connection.execute(
                 """
                 SELECT *
@@ -110,7 +111,7 @@ class SQLiteDiagnosisRepository(DiagnosisRepository):
 
         placeholders = ", ".join("?" for _ in experience_ids)
 
-        with self.database.connect() as connection:
+        with closing(self.database.connect()) as connection:
             rows = connection.execute(
                 f"""
                 SELECT *
@@ -154,20 +155,75 @@ class SQLiteDiagnosisRepository(DiagnosisRepository):
             for row in rows
         )
 
+    def get_by_finding_ids(
+        self,
+        finding_ids: Collection[str],
+    ) -> tuple[Diagnosis, ...]:
+        """Return diagnoses containing any of the supplied finding IDs."""
+
+        finding_ids = tuple(dict.fromkeys(finding_ids))
+
+        if not finding_ids:
+            return ()
+
+        placeholders = ", ".join("?" for _ in finding_ids)
+
+        with closing(self.database.connect()) as connection:
+            rows = connection.execute(
+                f"""
+                SELECT DISTINCT d.*
+                FROM diagnoses d
+                INNER JOIN findings f
+                    ON f.diagnosis_id = d.id
+                WHERE f.id IN ({placeholders})
+                ORDER BY d.created_at, d.id
+                """,
+                finding_ids,
+            ).fetchall()
+
+            if not rows:
+                return ()
+
+            diagnosis_ids = tuple(row["id"] for row in rows)
+            diagnosis_placeholders = ", ".join(
+                "?" for _ in diagnosis_ids
+            )
+
+            finding_rows = connection.execute(
+                f"""
+                SELECT *
+                FROM findings
+                WHERE diagnosis_id IN ({diagnosis_placeholders})
+                ORDER BY diagnosis_id, position
+                """,
+                diagnosis_ids,
+            ).fetchall()
+
+        findings_by_diagnosis: dict[str, list] = {}
+
+        for finding_row in finding_rows:
+            findings_by_diagnosis.setdefault(
+                finding_row["diagnosis_id"], []
+            ).append(finding_row)
+
+        return tuple(
+            self._to_diagnosis(
+                row,
+                findings_by_diagnosis.get(row["id"], []),
+            )
+            for row in rows
+        )
     @staticmethod
     def _to_diagnosis(row, finding_rows) -> Diagnosis:
         findings = tuple(
             Finding(
                 id=finding_row["id"],
-                finding_type=FindingType(
-                    finding_row["finding_type"]
-                ),
+                finding_type=FindingType(finding_row["finding_type"]),
                 description=finding_row["description"],
+                code=finding_row["code"],
                 source=FindingSource(finding_row["source"]),
                 evidence_event_ids=tuple(
-                    json.loads(
-                        finding_row["evidence_event_ids"]
-                    )
+                    json.loads(finding_row["evidence_event_ids"])
                 ),
                 confidence=finding_row["confidence"],
             )

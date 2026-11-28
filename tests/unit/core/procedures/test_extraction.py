@@ -83,6 +83,7 @@ def test_extractor_returns_candidate_procedures():
         Finding(
             finding_type=FindingType.SUCCESS,
             description="Exponential backoff succeeded.",
+            code="test code"
         ),
     )
 
@@ -110,6 +111,7 @@ def test_extractor_can_return_multiple_candidates():
             Finding(
                 finding_type=FindingType.SUCCESS,
                 description="Retry strategy worked.",
+                code="test code"
             ),
         )
     )
@@ -132,6 +134,7 @@ def test_extracted_candidate_starts_as_draft():
         Finding(
             finding_type=FindingType.SUCCESS,
             description="Exponential backoff succeeded.",
+            code="test code"
         ),
     )
 

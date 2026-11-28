@@ -7,6 +7,9 @@ from typing import Any, Mapping
 from uuid import uuid4
 
 
+PROCEDURE_APPLIED_EVENT_NAME = "procedure_applied"
+
+
 class EventType(str, Enum):
     ACTION = "action"
     DECISION = "decision"
@@ -15,7 +18,6 @@ class EventType(str, Enum):
     REASONING_SUMMARY = "reasoning_summary"
     ERROR = "error"
 
-    # Multi-agent orchestration events
     DELEGATION = "delegation"
     HANDOFF = "handoff"
     COORDINATION = "coordination"
@@ -23,11 +25,7 @@ class EventType(str, Enum):
 
 @dataclass(frozen=True, slots=True)
 class ExecutionEvent:
-    """
-    Represents an observable event during an agent execution.
-
-    Events are immutable and ordered within an experience.
-    """
+    """Represents an observable event during an agent execution."""
 
     experience_id: str
     agent_id: str
@@ -67,12 +65,27 @@ class ExecutionEvent:
         ):
             raise ValueError("occurred_at must be timezone-aware")
 
-        # Prevent modification of event payload mappings.
         for attribute in ("input", "output", "metadata"):
             object.__setattr__(
                 self,
                 attribute,
-                MappingProxyType(
-                    dict(getattr(self, attribute))
-                )
+                MappingProxyType(dict(getattr(self, attribute))),
             )
+
+    @property
+    def procedure_version_id(self) -> str | None:
+        if self.name != PROCEDURE_APPLIED_EVENT_NAME:
+            return None
+
+        value = self.input.get("procedure_version_id")
+
+        return value if isinstance(value, str) and value else None
+
+    @property
+    def procedure_followed(self) -> bool | None:
+        if self.name != PROCEDURE_APPLIED_EVENT_NAME:
+            return None
+
+        value = self.input.get("followed")
+
+        return value if isinstance(value, bool) else None

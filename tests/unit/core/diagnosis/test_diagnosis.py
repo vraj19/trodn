@@ -1,14 +1,6 @@
 
 import pytest
 
-from trodn_core.experience import (
-    Experience,
-    ExecutionEvent,
-    EventType,
-    Outcome,
-    OutcomeStatus,
-)
-
 from trodn_core.diagnosis import (
     Diagnosis,
     Finding,
@@ -24,11 +16,13 @@ def test_finding_creation():
         description="Token validation resolved the authentication issue",
         evidence_event_ids=("event-1",),
         confidence=0.95,
+        code="token_validation_success",
     )
 
     assert finding.finding_type == FindingType.SUCCESS
     assert finding.confidence == 0.95
     assert finding.evidence_event_ids == ("event-1",)
+    assert finding.code == "token_validation_success"
 
 
 def test_finding_supports_inferred_source():
@@ -37,9 +31,11 @@ def test_finding_supports_inferred_source():
         description="The agent likely repeated an unnecessary API call",
         source=FindingSource.INFERRED,
         confidence=0.8,
+        code="repeated_tool_call",
     )
 
     assert finding.source == FindingSource.INFERRED
+    assert finding.code == "repeated_tool_call"
 
 
 @pytest.mark.parametrize(
@@ -59,6 +55,7 @@ def test_finding_rejects_invalid_confidence(confidence):
             finding_type=FindingType.FAILURE,
             description="Test finding",
             confidence=confidence,
+            code="test_code",
         )
 
 @pytest.mark.parametrize("confidence", [0.0, 0.5, 1.0])
@@ -67,6 +64,7 @@ def test_finding_accepts_valid_confidence(confidence):
         finding_type=FindingType.SUCCESS,
         description="Test finding",
         confidence=confidence,
+        code="test_code",
     )
 
     assert finding.confidence == confidence
@@ -76,6 +74,7 @@ def test_finding_rejects_empty_description():
         Finding(
             finding_type=FindingType.FAILURE,
             description=" ",
+            code="test_code",
         )
 
 
@@ -87,6 +86,7 @@ def test_diagnosis_creation():
             Finding(
                 finding_type=FindingType.SUCCESS,
                 description="Token refresh resolved the issue",
+                code="token_refresh_success",
             ),
         ),
         evaluator="test-evaluator",
@@ -118,15 +118,6 @@ def test_finding_rejects_invalid_confidence(confidence):
             finding_type=FindingType.FAILURE,
             description="Test finding",
             confidence=confidence,
+            code="test_code",
         )
 
-
-@pytest.mark.parametrize("confidence", [0.0, 0.5, 1.0])
-def test_finding_accepts_valid_confidence(confidence):
-    finding = Finding(
-        finding_type=FindingType.SUCCESS,
-        description="Test finding",
-        confidence=confidence,
-    )
-
-    assert finding.confidence == confidence

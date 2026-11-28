@@ -83,14 +83,15 @@ def test_discover_returns_empty_when_no_experiences_are_eligible(setup):
     assert result.experience_ids == ()
 
 
-def test_discover_excludes_experiences_without_diagnoses(setup):
+def test_discover_includes_experiences_without_diagnoses(setup):
     experience = create_experience("exp-1")
     setup["experiences"].save(experience)
     setup["cycles"].save(LearningCycle(id="cycle-1"))
 
     result = setup["discovery"].discover("cycle-1")
 
-    assert result.experiences == ()
+    assert result.experience_ids == (experience.id,)
+    assert setup["claims"].is_claimed(experience.id)
 
 
 def test_discover_excludes_already_claimed_experiences(setup):

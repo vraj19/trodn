@@ -1,6 +1,6 @@
 
 import pytest
-
+from dataclasses import replace
 from trodn_core.procedures.models import (
     Procedure,
     ProcedureStep,
@@ -130,3 +130,35 @@ class TestReciprocalRankFusion:
         assert [
             item.procedure.version.id for item in results
         ] == ["version-a", "version-b"]
+
+
+    def test_rrf_preserves_semantic_similarity_for_duplicate_results(self):
+        keyword_result = make_result("a")
+        semantic_result = replace(
+            make_result("a"),
+            semantic_similarity=0.87,
+        )
+
+        fused = reciprocal_rank_fusion(
+            keyword_results=(keyword_result,),
+            semantic_results=(semantic_result,),
+        )
+
+        assert len(fused) == 1
+        assert fused[0].procedure.semantic_similarity == 0.87
+        assert fused[0].keyword_rank == 1
+        assert fused[0].semantic_rank == 1
+
+    def test_rrf_preserves_semantic_similarity_for_semantic_only_result(self):
+        semantic_result = replace(
+            make_result("a"),
+            semantic_similarity=0.92,
+        )
+
+        fused = reciprocal_rank_fusion(
+            keyword_results=(),
+            semantic_results=(semantic_result,),
+        )
+
+        assert len(fused) == 1
+        assert fused[0].procedure.semantic_similarity == 0.92

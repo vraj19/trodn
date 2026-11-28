@@ -1,4 +1,3 @@
-
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
@@ -24,23 +23,30 @@ class Finding:
 
     finding_type: FindingType
     description: str
+    code: str
 
     id: str = field(default_factory=lambda: str(uuid4()))
-
     source: FindingSource = FindingSource.OBSERVED
-
-    # Events supporting this finding
     evidence_event_ids: tuple[str, ...] = ()
-
-    # Confidence in the finding (0.0 - 1.0)
     confidence: float = 1.0
 
     def __post_init__(self) -> None:
+        if not isinstance(self.finding_type, FindingType):
+            raise ValueError("finding_type must be a FindingType")
+
+        if not isinstance(self.source, FindingSource):
+            raise ValueError("source must be a FindingSource")
+
         if not self.description.strip():
             raise ValueError("Finding description must not be empty")
 
+        if not self.code.strip():
+            raise ValueError("Finding code must not be empty")
+
         if not isfinite(self.confidence) or not 0.0 <= self.confidence <= 1.0:
-            raise ValueError("Confidence must be a finite number between 0 and 1")
+            raise ValueError(
+                "Confidence must be a finite number between 0 and 1"
+            )
 
         object.__setattr__(
             self,
@@ -51,22 +57,16 @@ class Finding:
 
 @dataclass(frozen=True, slots=True)
 class Diagnosis:
-    """LLM-assisted analysis of an agent execution."""
+    """Analysis of an agent execution."""
 
     experience_id: str
-
     id: str = field(default_factory=lambda: str(uuid4()))
-
     summary: str = ""
-
     findings: tuple[Finding, ...] = ()
-
     evaluator: str | None = None
-
     created_at: datetime = field(
         default_factory=lambda: datetime.now(timezone.utc)
     )
-
     metadata: dict = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -81,9 +81,4 @@ class Diagnosis:
             raise ValueError("created_at must be timezone-aware")
 
         object.__setattr__(self, "findings", tuple(self.findings))
-
-        object.__setattr__(
-            self,
-            "metadata",
-            dict(self.metadata),
-        )
+        object.__setattr__(self, "metadata", dict(self.metadata))

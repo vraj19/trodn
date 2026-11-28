@@ -1,13 +1,15 @@
 
 import json
+from contextlib import closing
 from datetime import datetime
+from collections.abc import Collection
 
 from trodn_core.experience.events import (
     EventType,
     ExecutionEvent,
 )
-from trodn_core.storage.sqlite.database import SQLiteDatabase
 from trodn_core.storage.repositories import ExecutionEventRepository
+from trodn_core.storage.sqlite.database import SQLiteDatabase
 
 
 class SQLiteExecutionEventRepository(ExecutionEventRepository):
@@ -19,7 +21,7 @@ class SQLiteExecutionEventRepository(ExecutionEventRepository):
     def save(self, event: ExecutionEvent) -> None:
         """Persist an immutable execution event."""
 
-        with self.database.connect() as connection:
+        with closing(self.database.connect()) as connection, connection:
             connection.execute(
                 """
                 INSERT INTO execution_events (
@@ -29,12 +31,13 @@ class SQLiteExecutionEventRepository(ExecutionEventRepository):
                     sequence_number,
                     event_type,
                     name,
+                    procedure_version_id,
                     occurred_at,
                     input,
                     output,
                     metadata
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     event.id,
@@ -43,6 +46,7 @@ class SQLiteExecutionEventRepository(ExecutionEventRepository):
                     event.sequence_number,
                     event.event_type.value,
                     event.name,
+                    event.procedure_version_id,
                     event.occurred_at.isoformat(),
                     json.dumps(dict(event.input)),
                     json.dumps(dict(event.output)),
@@ -51,7 +55,7 @@ class SQLiteExecutionEventRepository(ExecutionEventRepository):
             )
 
     def get(self, event_id: str) -> ExecutionEvent | None:
-        with self.database.connect() as connection:
+        with closing(self.database.connect()) as connection:
             row = connection.execute(
                 """
                 SELECT *
@@ -72,7 +76,7 @@ class SQLiteExecutionEventRepository(ExecutionEventRepository):
 
         placeholders = ", ".join("?" for _ in experience_ids)
 
-        with self.database.connect() as connection:
+        with closing(self.database.connect()) as connection:
             rows = connection.execute(
                 f"""
                 SELECT *
@@ -89,7 +93,7 @@ class SQLiteExecutionEventRepository(ExecutionEventRepository):
         self,
         name: str,
     ) -> tuple[ExecutionEvent, ...]:
-        with self.database.connect() as connection:
+        with closing(self.database.connect()) as connection:
             rows = connection.execute(
                 """
                 SELECT *
@@ -98,6 +102,38 @@ class SQLiteExecutionEventRepository(ExecutionEventRepository):
                 ORDER BY experience_id, sequence_number
                 """,
                 (name,),
+            ).fetchall()
+
+        return tuple(self._to_event(row) for row in rows)
+
+    def get_by_procedure_version_ids(
+        self,
+        procedure_version_ids: Collection[str],
+    ) -> tuple[ExecutionEvent, ...]:
+        """Fetch procedure application events for multiple versions."""
+
+        procedure_version_ids = tuple(dict.fromkeys(procedure_version_ids))
+
+        if not procedure_version_ids:
+            return ()
+
+        placeholders = ", ".join(
+            "?" for _ in procedure_version_ids
+        )
+
+        with closing(self.database.connect()) as connection:
+            rows = connection.execute(
+                f"""
+                SELECT *
+                FROM execution_events
+                WHERE procedure_version_id IN ({placeholders})
+                AND name = ?
+                ORDER BY procedure_version_id, experience_id, sequence_number
+                """,
+                (
+                    *procedure_version_ids,
+                    "procedure_applied",
+                ),
             ).fetchall()
 
         return tuple(self._to_event(row) for row in rows)

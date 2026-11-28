@@ -25,8 +25,53 @@ class LearningTrigger(str, Enum):
 class LearningExperienceStatus(str, Enum):
     DISCOVERED = "discovered"
     PROCESSED = "processed"
+    SKIPPED = "skipped"
     FAILED = "failed"
 
+class LearningAction(str, Enum):
+    SKIP = "skip"
+    DIAGNOSE_WITH_LLM = "diagnose_with_llm"
+    EXTRACT = "extract"
+
+
+@dataclass(frozen=True, slots=True)
+class LearningDecision:
+    """Policy decision for one experience."""
+
+    experience_id: str
+    action: LearningAction
+    allow_llm: bool = False
+    reasons: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.experience_id, str) or not self.experience_id.strip():
+            raise ValueError("experience_id must not be empty")
+
+        if not isinstance(self.action, LearningAction):
+            raise ValueError("action must be a LearningAction")
+
+        if not isinstance(self.allow_llm, bool):
+            raise ValueError("allow_llm must be a boolean")
+
+        reasons = tuple(self.reasons)
+
+        if any(
+            not isinstance(reason, str) or not reason.strip()
+            for reason in reasons
+        ):
+            raise ValueError("reasons must contain non-empty strings")
+
+        if self.action != LearningAction.DIAGNOSE_WITH_LLM and self.allow_llm:
+            raise ValueError(
+                "allow_llm can only be true for DIAGNOSE_WITH_LLM"
+            )
+
+        if self.action == LearningAction.DIAGNOSE_WITH_LLM and not self.allow_llm:
+            raise ValueError(
+                "DIAGNOSE_WITH_LLM requires allow_llm=True"
+            )
+
+        object.__setattr__(self, "reasons", reasons)
 
 @dataclass(frozen=True, slots=True)
 class LearningCycleMetrics:

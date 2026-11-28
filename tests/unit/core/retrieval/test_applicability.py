@@ -67,7 +67,7 @@ class TestApplicabilityPolicy:
 
         assert result.decision == ReuseDecision.REUSE
 
-    def test_explore_when_applicability_does_not_match(self):
+    def test_not_applicable_when_applicability_does_not_match(self):
         policy = ApplicabilityPolicy()
 
         result = policy.assess(
@@ -77,7 +77,7 @@ class TestApplicabilityPolicy:
             ),
         )
 
-        assert result.decision == ReuseDecision.EXPLORE
+        assert result.decision == ReuseDecision.NOT_APPLICABLE
 
     def test_explore_when_applicability_is_missing(self):
         policy = ApplicabilityPolicy()
@@ -138,7 +138,7 @@ class TestApplicabilityPolicy:
 
         assert result.decision == ReuseDecision.REVIEW
 
-    def test_review_when_warnings_exist(self):
+    def test_reuse_when_warnings_exist(self):
         policy = ApplicabilityPolicy()
 
         result = policy.assess(
@@ -150,15 +150,67 @@ class TestApplicabilityPolicy:
             ),
         )
 
-        assert result.decision == ReuseDecision.REVIEW
+        assert result.decision == ReuseDecision.REUSE
+        assert any(
+            "Avoid production writes" in reason
+            for reason in result.reasons
+        )
 
-    def test_review_takes_priority_over_missing_applicability(self):
+    def test_not_applicable_takes_priority_over_constraints(self):
+        policy = ApplicabilityPolicy()
+
+        result = policy.assess(
+            make_retrieved(
+                applicability=("PostgreSQL",),
+                constraints=("Read-only backup",),
+                warnings=("Requires human approval",),
+            ),
+            RetrievalQuery(
+                task_description="Recover a MySQL database",
+            ),
+        )
+
+        assert result.decision == ReuseDecision.NOT_APPLICABLE
+
+    def test_not_applicable_takes_priority_over_warnings(self):
+        policy = ApplicabilityPolicy()
+
+        result = policy.assess(
+            make_retrieved(
+                applicability=("PostgreSQL",),
+                warnings=("Requires human approval",),
+            ),
+            RetrievalQuery(
+                task_description="Recover a MySQL database",
+            ),
+        )
+
+        assert result.decision == ReuseDecision.NOT_APPLICABLE
+
+    def test_explore_when_applicability_missing_even_with_warnings(self):
         policy = ApplicabilityPolicy()
 
         result = policy.assess(
             make_retrieved(
                 applicability=(),
                 warnings=("Requires human approval",),
+            ),
+            RetrievalQuery(
+                task_description="Recover a PostgreSQL database",
+            ),
+        )
+
+        assert result.decision == ReuseDecision.EXPLORE
+
+    def test_review_when_applicability_matches_and_constraints_exist(
+        self,
+    ):
+        policy = ApplicabilityPolicy()
+
+        result = policy.assess(
+            make_retrieved(
+                applicability=("PostgreSQL",),
+                constraints=("Read-only backup",),
             ),
             RetrievalQuery(
                 task_description="Recover a PostgreSQL database",

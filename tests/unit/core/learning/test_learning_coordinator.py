@@ -4,6 +4,7 @@ import pytest
 from trodn_core.diagnosis.models import (
     Diagnosis,
     Finding,
+    FindingSource,
     FindingType,
 )
 from trodn_core.experience.events import ExecutionEvent, EventType
@@ -12,9 +13,10 @@ from trodn_core.experience.outcomes import Outcome, OutcomeStatus
 from trodn_core.learning.coordinator import LearningCoordinator
 from trodn_core.learning.discovery import ExperienceDiscovery
 from trodn_core.learning.models import (
+    LearningAction,
     LearningCycle,
     LearningCycleStatus,
-    LearningExperienceStatus,
+    LearningDecision,
 )
 from trodn_core.procedures.extraction import ExtractionResult
 from trodn_core.procedures.models import (
@@ -33,8 +35,12 @@ from trodn_core.storage.sqlite.diagnoses import SQLiteDiagnosisRepository
 from trodn_core.storage.sqlite.events import SQLiteExecutionEventRepository
 from trodn_core.storage.sqlite.outcomes import SQLiteOutcomeRepository
 from trodn_core.storage.sqlite.procedures import SQLiteProcedureRepository
-from trodn_core.storage.sqlite.learning_cycles import SQLiteLearningCycleRepository
-from trodn_core.storage.sqlite.learning_claims import SQLiteLearningClaimRepository
+from trodn_core.storage.sqlite.learning_cycles import (
+    SQLiteLearningCycleRepository,
+)
+from trodn_core.storage.sqlite.learning_claims import (
+    SQLiteLearningClaimRepository,
+)
 from trodn_core.storage.sqlite.learning_cycle_experiences import (
     SQLiteLearningCycleExperienceRepository,
 )
@@ -43,16 +49,18 @@ pytestmark = pytest.mark.learning
 
 
 class FakeExtractor:
-    """Returns a procedure during the first learning cycle."""
-
     def __init__(self, extraction_result):
         self.extraction_result = extraction_result
         self.calls = 0
+        self.received_findings = []
 
     async def extract(self, findings):
         self.calls += 1
+        self.received_findings.append(tuple(findings))
 
         if self.calls == 1:
+            if isinstance(self.extraction_result, tuple):
+                return self.extraction_result
             return (self.extraction_result,)
 
         return ()
@@ -62,14 +70,20 @@ class FakeMatcher:
     def match(self, candidate, existing):
         return None
 
+
 class FakeProcedureIndexer:
     def __init__(self):
         self.indexed_ids = []
+        self.result = True
+        self.results = None
 
     def index_version(self, version_id):
         self.indexed_ids.append(version_id)
-        return True
 
+        if self.results is not None:
+            return next(self.results)
+
+        return self.result
 
 class FakeSemanticIndex:
     def __init__(self):
@@ -133,6 +147,43 @@ class FakeValidator:
         )
 
 
+class FakeRuleBasedGenerator:
+    def __init__(self, diagnoses=None):
+        self.diagnoses = diagnoses or {}
+        self.calls = []
+
+    async def generate(self, experience, events, outcome):
+        self.calls.append(experience.id)
+        return self.diagnoses[experience.id]
+
+
+class FakeCompositeDiagnosisGenerator:
+    def __init__(self, diagnoses=None):
+        self.diagnoses = diagnoses or {}
+        self.calls = []
+
+    async def generate(self, experience, events, outcome):
+        self.calls.append(experience.id)
+        return self.diagnoses[experience.id]
+
+
+class FakeLearningPolicy:
+    def __init__(self, decisions):
+        self.decisions = decisions
+        self.calls = []
+
+    def assess(
+        self,
+        experience,
+        outcome,
+        diagnosis,
+        *,
+        llm_attempted=False,
+    ):
+        self.calls.append((experience.id, llm_attempted))
+        return self.decisions[(experience.id, llm_attempted)]
+
+
 def create_experience(task):
     return Experience(
         agent_id="agent-1",
@@ -140,10 +191,11 @@ def create_experience(task):
     )
 
 
-def create_diagnosis(experience, description):
+def create_diagnosis(experience, description, code="test-code"):
     finding = Finding(
         finding_type=FindingType.FAILURE,
         description=description,
+        code=code,
     )
 
     diagnosis = Diagnosis(
@@ -166,6 +218,7 @@ def create_coordinator(tmp_path, extraction_result):
     cycle_repository = SQLiteLearningCycleRepository(database)
     claim_repository = SQLiteLearningClaimRepository(database)
     history_repository = SQLiteLearningCycleExperienceRepository(database)
+
     indexer = FakeProcedureIndexer()
     semantic_index = FakeSemanticIndex()
 
@@ -177,6 +230,10 @@ def create_coordinator(tmp_path, extraction_result):
     extractor = FakeExtractor(extraction_result)
     matcher = FakeMatcher()
     validator = FakeValidator()
+
+    rule_generator = FakeRuleBasedGenerator()
+    composite_generator = FakeCompositeDiagnosisGenerator()
+    policy = FakeLearningPolicy({})
 
     coordinator = LearningCoordinator(
         discovery=discovery,
@@ -192,6 +249,9 @@ def create_coordinator(tmp_path, extraction_result):
         outcome_repository=outcome_repository,
         procedure_indexer=indexer,
         semantic_index=semantic_index,
+        rule_based_generator=rule_generator,
+        composite_diagnosis_generator=composite_generator,
+        learning_policy=policy,
     )
 
     return {
@@ -207,7 +267,11 @@ def create_coordinator(tmp_path, extraction_result):
         "extractor": extractor,
         "indexer": indexer,
         "semantic_index": semantic_index,
+        "rule_generator": rule_generator,
+        "composite_generator": composite_generator,
+        "policy": policy,
     }
+
 
 
 @pytest.mark.asyncio
@@ -227,7 +291,9 @@ async def test_complete_learning_loop_with_independent_validation(tmp_path):
         steps=(
             ProcedureStep(
                 instruction="Apply exponential backoff",
-                expected_result="API request succeeds without rate limiting",
+                expected_result=(
+                    "API request succeeds without rate limiting"
+                ),
             ),
         ),
         source_finding_ids=(),
@@ -263,8 +329,65 @@ async def test_complete_learning_loop_with_independent_validation(tmp_path):
     components["experiences"].save(source_experience)
     components["diagnoses"].save(source_diagnosis)
 
+    components["outcomes"].save(
+        Outcome(
+            experience_id=source_experience.id,
+            status=OutcomeStatus.FAILURE,
+            summary="API requests repeatedly hit rate limits.",
+        )
+    )
+
+    # Rule-based diagnosis identifies the execution error but not its cause.
+    rule_finding = Finding(
+        finding_type=FindingType.FAILURE,
+        description="An execution error occurred.",
+        code="execution_error",
+        source=FindingSource.OBSERVED,
+    )
+
+    rule_diagnosis = Diagnosis(
+        experience_id=source_experience.id,
+        summary="Execution encountered an error.",
+        findings=(rule_finding,),
+    )
+
+    # Composite diagnosis identifies an actionable cause.
+    composite_diagnosis, _ = create_diagnosis(
+        source_experience,
+        "Repeated API requests caused rate limiting.",
+        code="api_rate_limit",
+    )
+
+    components["rule_generator"].diagnoses[source_experience.id] = (
+        rule_diagnosis
+    )
+
+    components["composite_generator"].diagnoses[source_experience.id] = (
+        composite_diagnosis
+    )
+
+    components["policy"].decisions.update({
+        (
+            source_experience.id,
+            False,
+        ): LearningDecision(
+            experience_id=source_experience.id,
+            action=LearningAction.DIAGNOSE_WITH_LLM,
+            allow_llm=True,
+            reasons=("Rule-based diagnosis did not explain the failure.",),
+        ),
+        (
+            source_experience.id,
+            True,
+        ): LearningDecision(
+            experience_id=source_experience.id,
+            action=LearningAction.EXTRACT,
+            reasons=("Composite diagnosis identified an actionable finding.",),
+        ),
+    })
+
     # ---------------------------------------------------------
-    # Cycle 1: discover, diagnose and extract
+    # Cycle 1: diagnose, run LLM diagnosis and extract
     # ---------------------------------------------------------
 
     first_cycle = LearningCycle()
@@ -277,9 +400,30 @@ async def test_complete_learning_loop_with_independent_validation(tmp_path):
         source_experience.id,
     )
 
+    assert first_result.metrics.diagnoses_processed == 2
+    assert first_result.metrics.findings_processed == 1
     assert first_result.metrics.procedures_extracted == 1
 
-    # Retrieve the actual persisted procedure version.
+    # Both persisted diagnoses must be referenced by the cycle.
+    assert first_result.diagnosis_ids == (
+        rule_diagnosis.id,
+        composite_diagnosis.id,
+    )
+
+    assert components["rule_generator"].calls == [
+        source_experience.id,
+    ]
+
+    assert components["composite_generator"].calls == [
+        source_experience.id,
+    ]
+
+    assert components["policy"].calls == [
+        (source_experience.id, False),
+        (source_experience.id, True),
+    ]
+
+    # Retrieved procedure must exist in SQLite.
     stored_procedure = components["procedures"].get(
         procedure.id
     )
@@ -302,25 +446,23 @@ async def test_complete_learning_loop_with_independent_validation(tmp_path):
     )
 
     # Newly created version must be indexed immediately.
-    assert components["indexer"].indexed_ids == [procedure_version.id]
+    assert components["indexer"].indexed_ids == [
+        procedure_version.id,
+    ]
 
     # Semantic index refreshed after embedding persistence.
     assert components["semantic_index"].refresh_count == 1
+
     # ---------------------------------------------------------
-    # Cycle 2: a new execution independently applies version 1
+    # Cycle 2: an independent execution applies the procedure.
+    # It is validation evidence, not a new learning candidate.
     # ---------------------------------------------------------
 
     independent_experience = create_experience(
         "Recover from API rate limit using learned procedure"
     )
 
-    independent_diagnosis, _ = create_diagnosis(
-        independent_experience,
-        "API recovery procedure executed successfully.",
-    )
-
     components["experiences"].save(independent_experience)
-    components["diagnoses"].save(independent_diagnosis)
 
     application_event = ExecutionEvent(
         experience_id=independent_experience.id,
@@ -349,18 +491,38 @@ async def test_complete_learning_loop_with_independent_validation(tmp_path):
     second_result = await components["coordinator"].run(second_cycle)
 
     # ---------------------------------------------------------
-    # Verify independent validation
+    # Verify independent validation without rediscovery
     # ---------------------------------------------------------
 
     assert second_result.status == LearningCycleStatus.COMPLETED
 
-    assert second_result.experience_ids == (
-        independent_experience.id,
-    )
+    # The procedure application must not enter learning discovery.
+    assert second_result.experience_ids == ()
+    assert second_result.metrics.experiences_discovered == 0
+    assert second_result.metrics.experiences_claimed == 0
 
-    assert second_result.metrics.versions_validated == 1
+    # No new diagnosis or extraction should happen.
+    assert second_result.metrics.diagnoses_processed == 0
+    assert second_result.metrics.findings_processed == 0
+    assert second_result.metrics.procedures_extracted == 0
+    assert second_result.diagnosis_ids == ()
 
-    # The validator must receive the independent execution,
+    assert components["rule_generator"].calls == [
+        source_experience.id,
+    ]
+
+    assert components["composite_generator"].calls == [
+        source_experience.id,
+    ]
+
+    assert components["policy"].calls == [
+        (source_experience.id, False),
+        (source_experience.id, True),
+    ]
+
+    assert components["extractor"].calls == 1
+
+    # Validation must still receive the independent execution,
     # never the original source experience.
     received_evidence = (
         components["validator"].received_evidence[0]
@@ -396,21 +558,258 @@ async def test_complete_learning_loop_with_independent_validation(tmp_path):
 
     assert promoted_procedure.current_version == 1
 
-    # Both experiences should have been processed.
+    # Only the source experience was processed for learning.
     processed_ids = set(
         components["history"].get_processed_experience_ids()
     )
 
     assert source_experience.id in processed_ids
-    assert independent_experience.id in processed_ids
+    assert independent_experience.id not in processed_ids
 
-    # Verify the extractor was called once per learning cycle.
-    assert components["extractor"].calls == 2
-
-
-    # Promotion refreshes the semantic index without regenerating embeddings.
+    # Only the first cycle required extraction and indexing.
     assert components["indexer"].indexed_ids == [
         procedure_version.id,
     ]
 
+    # First refresh: new embedding.
+    # Second refresh: validation status changed.
     assert components["semantic_index"].refresh_count == 2
+
+
+
+@pytest.mark.asyncio
+async def test_semantic_index_not_refreshed_when_embedding_exists(tmp_path):
+    procedure = Procedure(
+        name="API rate limit recovery",
+        description="Recover safely from API rate limits.",
+    )
+
+    procedure_version = ProcedureVersion(
+        procedure_id=procedure.id,
+        version=1,
+        steps=(
+            ProcedureStep(
+                instruction="Apply exponential backoff",
+                expected_result="API request succeeds without rate limiting",
+            ),
+        ),
+        source_finding_ids=(),
+    )
+
+    source_experience = create_experience("Handle API rate limit")
+
+    source_diagnosis, source_finding = create_diagnosis(
+        source_experience,
+        "Repeated API requests caused rate limiting.",
+    )
+
+    procedure_version = ProcedureVersion(
+        procedure_id=procedure.id,
+        version=1,
+        steps=procedure_version.steps,
+        source_finding_ids=(source_finding.id,),
+    )
+
+    extraction_result = ExtractionResult(
+        procedure=procedure,
+        version=procedure_version,
+    )
+
+    components = create_coordinator(tmp_path, extraction_result)
+    components["indexer"].result = False
+
+    components["experiences"].save(source_experience)
+    components["diagnoses"].save(source_diagnosis)
+
+    components["outcomes"].save(
+        Outcome(
+            experience_id=source_experience.id,
+            status=OutcomeStatus.FAILURE,
+            summary="API requests repeatedly hit rate limits.",
+        )
+    )
+
+    rule_finding = Finding(
+        finding_type=FindingType.FAILURE,
+        description="An execution error occurred.",
+        code="execution_error",
+        source=FindingSource.OBSERVED,
+    )
+
+    rule_diagnosis = Diagnosis(
+        experience_id=source_experience.id,
+        summary="Execution encountered an error.",
+        findings=(rule_finding,),
+    )
+
+    composite_diagnosis, _ = create_diagnosis(
+        source_experience,
+        "Repeated API requests caused rate limiting.",
+        code="api_rate_limit",
+    )
+
+    components["rule_generator"].diagnoses[source_experience.id] = (
+        rule_diagnosis
+    )
+    components["composite_generator"].diagnoses[source_experience.id] = (
+        composite_diagnosis
+    )
+
+    components["policy"].decisions.update({
+        (
+            source_experience.id,
+            False,
+        ): LearningDecision(
+            experience_id=source_experience.id,
+            action=LearningAction.DIAGNOSE_WITH_LLM,
+            allow_llm=True,
+            reasons=("Rule-based diagnosis did not explain the failure.",),
+        ),
+        (
+            source_experience.id,
+            True,
+        ): LearningDecision(
+            experience_id=source_experience.id,
+            action=LearningAction.EXTRACT,
+            reasons=("Composite diagnosis identified an actionable finding.",),
+        ),
+    })
+
+    first_cycle = LearningCycle()
+    first_result = await components["coordinator"].run(first_cycle)
+
+    assert first_result.status == LearningCycleStatus.COMPLETED
+    assert components["indexer"].indexed_ids == [procedure_version.id]
+    assert components["semantic_index"].refresh_count == 0
+
+
+@pytest.mark.asyncio
+async def test_semantic_index_refreshed_once_when_multiple_embeddings_are_indexed(
+    tmp_path,
+):
+    procedure_1 = Procedure(
+        name="API rate limit recovery",
+        description="Recover safely from API rate limits.",
+    )
+
+    procedure_2 = Procedure(
+        name="API retry handling",
+        description="Handle transient API failures safely.",
+    )
+
+    source_experience = create_experience("Handle API rate limit")
+
+    source_diagnosis, source_finding = create_diagnosis(
+        source_experience,
+        "Repeated API requests caused rate limiting.",
+    )
+
+    version_1 = ProcedureVersion(
+        procedure_id=procedure_1.id,
+        version=1,
+        steps=(
+            ProcedureStep(
+                instruction="Apply exponential backoff",
+                expected_result="API request succeeds",
+            ),
+        ),
+        source_finding_ids=(source_finding.id,),
+    )
+
+    version_2 = ProcedureVersion(
+        procedure_id=procedure_2.id,
+        version=1,
+        steps=(
+            ProcedureStep(
+                instruction="Respect the API retry-after header",
+                expected_result="API request succeeds after the retry window",
+            ),
+        ),
+        source_finding_ids=(source_finding.id,),
+    )
+
+    extraction_results = (
+        ExtractionResult(
+            procedure=procedure_1,
+            version=version_1,
+        ),
+        ExtractionResult(
+            procedure=procedure_2,
+            version=version_2,
+        ),
+    )
+
+    components = create_coordinator(tmp_path, extraction_results)
+
+    # First embedding is newly persisted; second already exists.
+    components["indexer"].results = iter((True, False))
+
+    components["experiences"].save(source_experience)
+    components["diagnoses"].save(source_diagnosis)
+
+    components["outcomes"].save(
+        Outcome(
+            experience_id=source_experience.id,
+            status=OutcomeStatus.FAILURE,
+            summary="API requests repeatedly hit rate limits.",
+        )
+    )
+
+    rule_finding = Finding(
+        finding_type=FindingType.FAILURE,
+        description="An execution error occurred.",
+        code="execution_error",
+        source=FindingSource.OBSERVED,
+    )
+
+    rule_diagnosis = Diagnosis(
+        experience_id=source_experience.id,
+        summary="Execution encountered an error.",
+        findings=(rule_finding,),
+    )
+
+    composite_diagnosis, _ = create_diagnosis(
+        source_experience,
+        "Repeated API requests caused rate limiting.",
+        code="api_rate_limit",
+    )
+
+    components["rule_generator"].diagnoses[source_experience.id] = (
+        rule_diagnosis
+    )
+
+    components["composite_generator"].diagnoses[source_experience.id] = (
+        composite_diagnosis
+    )
+
+    components["policy"].decisions.update({
+        (
+            source_experience.id,
+            False,
+        ): LearningDecision(
+            experience_id=source_experience.id,
+            action=LearningAction.DIAGNOSE_WITH_LLM,
+            allow_llm=True,
+            reasons=("Rule-based diagnosis did not explain the failure.",),
+        ),
+        (
+            source_experience.id,
+            True,
+        ): LearningDecision(
+            experience_id=source_experience.id,
+            action=LearningAction.EXTRACT,
+            reasons=("Composite diagnosis identified actionable findings.",),
+        ),
+    })
+
+    result = await components["coordinator"].run(LearningCycle())
+
+    assert result.status == LearningCycleStatus.COMPLETED
+
+    assert components["indexer"].indexed_ids == [
+        version_1.id,
+        version_2.id,
+    ]
+
+    # The first True must not be overwritten by the second False.
+    assert components["semantic_index"].refresh_count == 1
