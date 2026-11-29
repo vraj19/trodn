@@ -1,25 +1,24 @@
 # Trodn + OpenAI Agents SDK Demo
 
-This example demonstrates Trodn's learning lifecycle integrated with an OpenAI Agents SDK agent. Trodn records agent execution, extracts procedures from experiences, validates them, and applies them in future runs.
+This example demonstrates how to integrate Trodn into an OpenAI Agents SDK agent. The agent executes tasks, Trodn records experiences, extracts reusable procedures, validates them, and applies them in future runs.
 
 ## What This Demonstrates
 
-- Agent execution recording with full experience capture
-- Experience management via ExperienceHandle for tool calls, inputs, outputs, and outcomes
-- Learning cycles that extract reusable procedures from recorded experiences
-- Procedure delivery and tracking (applied vs. withheld)
-- Validation and promotion of procedures based on evidence
-- Local SQLite persistence
+- **Experience recording**: Agent execution with full event capture
+- **Procedure retrieval**: Agents retrieve candidate and validated procedures
+- **Explicit application tracking**: Agent explicitly reports which procedures it follows
+- **Learning cycles**: Extract procedures from success, validate with application evidence, promote with reliability
+- **Three-phase workflow**: Learn → Validate → Reuse
 
 ## Scenario
 
-A customer operations agent retrieves customer profiles from a simulated partner API across three phases:
+A customer operations agent fetches customer profiles from a simulated partner API that returns HTTP 429 (rate limit) on first attempt.
 
-1. **Run 1 (Learn)**: Agent executes task. Trodn records all events and runs a learning cycle to extract candidate procedures.
+**Run 1 (Learn)**: Agent fails without retry strategy. Trodn records the failure and extracts a "retry with backoff" procedure.
 
-2. **Run 2 (Validate)**: Trodn retrieves candidate procedures and delivers them to the agent. A validation learning cycle promotes procedures based on evidence.
+**Run 2 (Validate)**: Agent retrieves the candidate procedure, explicitly applies it, and succeeds. Trodn validates using application evidence.
 
-3. **Run 3 (Apply)**: Agent receives and applies promoted procedures with full tracking.
+**Run 3 (Reuse)**: Agent retrieves the validated procedure, applies it again, building reliability evidence.
 
 ## Setup
 
@@ -35,7 +34,7 @@ uv sync --all-extras
 uv run python examples/openai_agents/demo.py
 ```
 
-The demo uses a hardcoded database path at `examples/trodn.db`.This shared database is used by all framework examples.
+The demo uses a database at `examples/trodn.db`, shared by all framework examples.
 
 ## View Results in UI
 
@@ -53,82 +52,114 @@ TRODN_DB_PATH=examples/trodn.db uv run uvicorn apps.trodn_console.backend.app:ap
 npm run console:dev
 ```
 
-Open `http://localhost:5173` to explore experiences, learning cycles, procedures, and deliveries. The backend reads `TRODN_DB_PATH` to determine which database to query.
+Open `http://localhost:5173` to explore experiences, procedures, and validation status.
+
+## How Integration Works
+
+### 1. Initialize Trodn
+```python
+from trodn import TrodnConfig, create_local_trodn
+config = TrodnConfig(database_path="./trodn.db")
+trodn = create_local_trodn(config)
+```
+
+### 2. Create Experience and Retrieve Procedures
+```python
+experience = trodn.experience(
+    "Description of agent task",
+    agent_id="your-agent",
+    task_type="your_task_type",
+)
+
+procedures = experience.recall(
+    context={"task_type": "your_task_type"}
+)
+```
+
+### 3. Record Events as Agent Executes
+In your agent tools, record events:
+```python
+@tool
+async def your_tool(ctx, ...):
+    result = await do_work()
+    ctx.context.experience.record_event(
+        "event_name",
+        event_type=EventType.ACTION,
+        input={...},
+        output=result,
+    )
+    return result
+```
+
+### 4. Mark Applied Procedures and Finish
+```python
+# Record which procedures the agent actually applied
+for delivery in context.applied_procedures:
+    delivery.mark_used()
+
+# Finish with outcome
+from trodn import OutcomeStatus
+experience.finish(
+    OutcomeStatus.SUCCESS,
+    summary="What happened"
+)
+```
+
+### 5. Run Learning Cycles
+```python
+from trodn import LearningCycle
+cycle = await trodn.learn(
+    LearningCycle(metadata={"goal": "...", "task_type": "..."})
+)
+```
+
+## Key Files
+
+- **demo.py**: Three-run orchestration with learning cycles after each run
+- **agent.py**: Customer operations agent with three tools:
+  - `fetch_customer_profile`: Calls partner API, records events
+  - `wait_before_retry`: Explicit retry backoff, records delay
+  - `report_procedure_applied`: Agent reports when it follows a procedure
+- **DemoContext**: Developer-created context holding experience, API client, and procedure tracking
 
 ## Database Schema
 
-- **experiences**: Recorded agent executions with task and outcome
-- **execution_events**: Individual tool calls, inputs, outputs
-- **learning_cycles**: Learning runs that extract and validate procedures
-- **diagnoses**: Findings extracted from experiences
-- **procedure_versions**: Candidate, validated, and promoted procedures
-- **delivery_records**: Tracking of procedure application or withholding
+- **experiences**: Agent execution records with task context and outcomes
+- **execution_events**: Individual actions (tool calls, inputs, outputs)
+- **learning_cycles**: Learning runs with extraction and validation results
+- **procedure_versions**: Extracted procedures with CANDIDATE/UNDER_VALIDATION/PROMOTED status
+- **delivery_records**: Tracking of procedure application
+
+## What Developers Need to Know
+
+**Three responsibilities:**
+1. Initialize Trodn
+2. Record events via `experience.record_event()` as your agent executes
+3. Mark procedures applied via `delivery.mark_used()` and finish with outcome
+
+**Everything else** (learning, extraction, validation, promotion) happens inside Trodn.
+
+**No internal imports needed:**
+```python
+# Public SDK exports what developers need
+from trodn import TrodnConfig, create_local_trodn, OutcomeStatus, LearningCycle, EventType
+```
 
 ## Extending the Demo
 
-To trigger procedure extraction, modify `agent.py` to introduce a recoverable failure:
+The simulated API already enforces rate-limiting:
+- First request: HTTP 429 with retry_after_seconds
+- Subsequent requests (after wait): HTTP 200 success
 
-```python
-if self.attempts == 1:
-    return {"status_code": 429, "retry_after_seconds": 0.1}
-```
-
-This creates a scenario where Trodn extracts a "Retry on rate limit" procedure. Run 1 will encounter the failure, Run 2 will validate it, and Run 3 will apply the promoted procedure.
-
-Inspect the database to verify:
-
-```bash
-sqlite3 examples/trodn.db
-SELECT * FROM procedure_versions WHERE status = 'PROMOTED';
-SELECT * FROM delivery_records;
-```
-
-## Architecture
-
-```
-OpenAI Agents SDK Agent
-        |
-        v
-  Trodn ExperienceHandle
-        |
-        +---> record_event()  → Execution Events
-        |
-        +---> finish()  → Outcome
-        |
-        +---> recall()  → Procedure Retriever
-        |
-        v
-   Learning Cycle
-        |
-   +----+-----+
-   |          |
-Diagnose  Extraction
-   |          |
-   v          v
-Findings  Candidate Procedures
-              |
-              v
-         Validation from
-        Procedure Applications
-              |
-              v
-         Status: PROMOTED
-              |
-              v
-        Reused in Run 3
-```
-
-## Files
-
-- **demo.py**: Three-phase orchestration with learning and retrieval
-- **agent.py**: Customer operations agent and simulated partner API
-- **.env.example**: Environment configuration template
+To add your own scenario:
+1. Modify `SimulatedPartnerAPI` to introduce a different failure
+2. Create a new tool that records the event
+3. Update agent instructions to handle the scenario
+4. Run learning cycles to validate the procedure
 
 ## Next Steps
 
 1. Run the demo: `uv run python examples/openai_agents/demo.py`
-2. View in UI: `uv run python -m apps.ui --db-path examples/trodn.db`
-3. Inspect database: `sqlite3 examples/trodn.db`
-4. Add a failure scenario in `agent.py` to trigger learning
-5. Run multiple times to observe procedure recognition across runs
-6. Use as template for integrating Trodn with your own agents
+2. View results: Open `http://localhost:5173` after starting the UI
+3. Inspect database: `sqlite3 examples/trodn.db "SELECT * FROM procedure_versions;"`
+4. Use as template for your own agent integration
