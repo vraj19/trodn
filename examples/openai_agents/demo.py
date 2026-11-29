@@ -4,9 +4,7 @@ from pathlib import Path
 from agents import Runner
 from dotenv import load_dotenv
 
-from trodn import TrodnConfig, create_local_trodn
-from trodn_core.experience.outcomes import OutcomeStatus
-from trodn_core.learning.models import LearningCycle
+from trodn import TrodnConfig, create_local_trodn, OutcomeStatus, LearningCycle
 
 from agent import (
     DemoContext,
@@ -22,49 +20,60 @@ if env_file.exists():
 DATABASE_PATH = Path(__file__).resolve().parent.parent / "trodn.db"
 
 
-async def execute_agent_run(
-    trodn,
-    run_num: int,
-    customer_id: str,
-    retrieved_procedures: list = None,
-) -> tuple:
+async def run_learning(trodn, goal: str):
+    """Run a learning cycle to evaluate recent experiences."""
+    return await trodn.learn(
+        LearningCycle(
+            metadata={
+                "goal": goal,
+                "task_type": "customer_data_retrieval",
+            }
+        )
+    )
+
+
+async def run_agent(trodn, customer_id: str) -> tuple:
     """
-    Execute a single agent run and return experience and status.
+    Run the customer operations agent with one unified experience.
     
-    Args:
-        trodn: Trodn instance
-        run_num: Run number for context
-        customer_id: Customer ID to fetch
-        retrieved_procedures: Optional list of Delivery objects from procedure recall
+    Handles the complete lifecycle:
+    1. Create experience to record this task
+    2. Retrieve applicable procedures through that experience
+    3. Execute agent with procedure instructions
+    4. Record which procedures were actually applied
+    5. Record outcome
+    
+    Everything else—learning, validation, promotion—is Trodn's responsibility.
     """
     api = SimulatedPartnerAPI()
 
+    # Create the experience that will record this entire agent run
     experience = trodn.experience(
         "Fetch a customer profile from the partner API",
         agent_id="customer-operations-agent",
         task_type="customer_data_retrieval",
-        context={
-            "demo": "openai_agents",
-            "customer_id": customer_id,
-            "run": run_num,
-        },
+        context={"customer_id": customer_id},
     )
 
-    # Build a list of procedure instructions for the agent
+    # Retrieve applicable procedures through this experience
+    deliveries = experience.recall(context={"task_type": "customer_data_retrieval"})
+
+    # Build procedure instructions for the agent
     procedure_instructions = ""
-    if retrieved_procedures:
+    if deliveries:
         procedure_instructions = "\n\nRECOMMENDED PROCEDURES FROM PRIOR LEARNING:\n"
-        for delivery in retrieved_procedures:
+        for delivery in deliveries:
             proc = delivery.retrieved_procedure.procedure if delivery.retrieved_procedure else None
             if proc:
                 procedure_instructions += f"\n• {proc.name} (v{proc.version})\n"
                 if proc.description:
                     procedure_instructions += f"  {proc.description}\n"
 
+    # Build context for the agent
     context = DemoContext(
         experience=experience,
         api=api,
-        retrieved_procedures=retrieved_procedures or [],
+        retrieved_procedures=list(deliveries) if deliveries else [],
     )
 
     try:
@@ -76,205 +85,118 @@ async def execute_agent_run(
             max_turns=6,
         )
     except Exception as exc:
-        experience.finish(
-            OutcomeStatus.FAILURE,
-            summary=str(exc),
-        )
+        experience.finish(OutcomeStatus.FAILURE, summary=str(exc))
         raise
 
-    status = (
-        OutcomeStatus.SUCCESS
-        if api.succeeded
-        else OutcomeStatus.FAILURE
-    )
+    # Record which retrieved procedures were actually applied
+    # Application is recorded independently of outcome
+    # Trodn will evaluate whether the application succeeded or failed
+    if context.applied_procedures:
+        for delivery in context.applied_procedures:
+            delivery.mark_used()
 
-    # Record procedure application or withholding
-    if retrieved_procedures:
-        for delivery in retrieved_procedures:
-            if api.attempted_retry:
-                delivery.mark_used()
-            else:
-                delivery.mark_withheld()
+    # Record the outcome
+    status = OutcomeStatus.SUCCESS if api.succeeded else OutcomeStatus.FAILURE
+    experience.finish(status, summary=str(result.final_output))
 
-    experience.finish(
-        status,
-        summary=str(result.final_output),
-    )
-
-    return experience, status, result.final_output
+    return status, result.final_output, list(deliveries) if deliveries else []
 
 
 async def main(config: TrodnConfig | None = None) -> None:
     """
-    Complete demo showing:
-    1. Agent execution with experience recording (Run 1)
-    2. Learning cycle to extract procedures from Run 1 (Learn)
-    3. Run 2 retrieves & applies candidate procedure for validation (Validate)
-    4. Run 3 retrieves & applies promoted procedure (Apply)
+    OpenAI Agents + Trodn: Learning reusable procedures from agent experience.
+    
+    Three runs demonstrating the lifecycle:
+    1. Learn: Agent works, Trodn discovers what made it succeed
+    2. Validate: Retrieve candidate, apply it, record evidence
+    3. Reuse: Retrieved procedure used again
     
     Args:
         config: Optional TrodnConfig with custom credentials/settings.
-                If not provided, creates default config and relies on
-                environment variables or .env file for credentials.
     """
-    # Create trodn with learning enabled
+    # Initialize Trodn
     if config is None:
         config = TrodnConfig(database_path=DATABASE_PATH)
     
     trodn = create_local_trodn(config)
 
-    print("\n" + "=" * 70)
-    print("TRODN + OpenAI Agent Demo: Learning & Knowledge Extraction")
-    print("=" * 70)
+    try:
+        print("\n" + "=" * 70)
+        print("TRODN + OpenAI Agents Demo")
+        print("Your agent does the work. Trodn learns what worked and makes it reusable.")
+        print("=" * 70)
 
-    # ===== RUN 1: Initial Execution & Learning =====
-    print("\nRUN 1: Initial Execution (Learning Phase)")
-    print("-" * 70)
+        # RUN 1: Learn
+        print("\n[RUN 1] Agent works, Trodn learns the pattern")
+        print("-" * 70)
+        status1, output1, procs1 = await run_agent(trodn, "customer-123")
+        print(f"Status: {status1.value}")
+        print(f"Output: {output1[:60]}...")
+        print(f"Procedures retrieved: {len(procs1)}")
 
-    exp1, status1, output1 = await execute_agent_run(trodn, 1, "customer-123")
-    print(f"Run 1 completed: {status1.value}")
-    print(f"Output: {output1[:80]}...")
+        print("\nTrodn learning cycle (extracting procedures from successful execution)...")
+        cycle1 = await run_learning(trodn, "Learn from customer API retrieval experience")
+        print(f"Extracted: {cycle1.metrics.procedures_extracted} procedure(s)")
+        if cycle1.candidate_procedure_ids:
+            print(f"Status: Candidates created and ready for validation")
 
-    if trodn.learning_coordinator:
-        print("\nLearning cycle (extracting procedures from Run 1)...")
-        learning_cycle = LearningCycle(
-            metadata={
-                "goal": "Learn from customer API retrieval experience",
-                "task_type": "customer_data_retrieval",
-            }
-        )
+        # RUN 2: Retrieve and apply candidate procedure
+        print("\n[RUN 2] Retrieve candidate procedure and apply")
+        print("-" * 70)
+        status2, output2, procs2 = await run_agent(trodn, "customer-456")
+        print(f"Status: {status2.value}")
+        print(f"Output: {output2[:60]}...")
+        print(f"Procedures retrieved: {len(procs2)}")
+        if procs2:
+            for delivery in procs2:
+                proc = delivery.retrieved_procedure.procedure if delivery.retrieved_procedure else None
+                if proc:
+                    print(f"  - {proc.name} (v{proc.version}, status: {proc.latest_status})")
 
-        learned_cycle = await trodn.learn(learning_cycle)
-        print(f"Learning cycle completed")
-        print(f"  Cycle ID: {learned_cycle.id[:8]}...")
-        print(f"  Status: {learned_cycle.status.value}")
-        print(f"  Procedures extracted: {learned_cycle.metrics.procedures_extracted}")
-        print(f"  Candidate procedures: {len(learned_cycle.candidate_procedure_ids)}")
-    else:
-        print("Learning not configured (missing OPENAI_API_KEY)")
-        print("Set OPENAI_API_KEY in .env to enable learning")
+        print("\nTrodn learning cycle (evaluating procedure applications)...")
+        cycle2 = await run_learning(trodn, "Validate procedures from Run 1")
+        print(f"Versions validated: {cycle2.metrics.versions_validated}")
+        if cycle2.metrics.versions_validated > 0:
+            print(f"Status: Procedures promoted to VALIDATED")
+        else:
+            print(f"Status: Procedures remain under validation (need more evidence)")
 
-    # ===== RUN 2: Validation with Procedure Application =====
-    print("\nRUN 2: Independent Execution (Validation Phase)")
-    print("-" * 70)
+        # RUN 3: Retrieve and reuse
+        print("\n[RUN 3] Retrieve and apply again (reliability evidence)")
+        print("-" * 70)
+        status3, output3, procs3 = await run_agent(trodn, "customer-789")
+        print(f"Status: {status3.value}")
+        print(f"Output: {output3[:60]}...")
+        print(f"Procedures retrieved: {len(procs3)}")
+        if procs3:
+            for delivery in procs3:
+                proc = delivery.retrieved_procedure.procedure if delivery.retrieved_procedure else None
+                if proc:
+                    print(f"  - {proc.name} (v{proc.version}, status: {proc.latest_status})")
 
-    # Retrieve candidate procedures for validation
-    candidate_procedures = []
-    if trodn.procedure_retriever:
-        print("Retrieving candidate procedures for validation...")
-        try:
-            # Create a temporary experience just for retrieval (don't finish it yet)
-            temp_exp = trodn.experience(
-                "Fetch a customer profile from the partner API",
-                agent_id="customer-operations-agent",
-                task_type="customer_data_retrieval",
-                context={"demo": "openai_agents", "customer_id": "customer-456", "run": 2},
-            )
-            
-            # Retrieve using this context BEFORE finishing
-            deliveries = temp_exp.recall(context={"validation": True})
-            if deliveries:
-                print(f"Found {len(deliveries)} candidate procedure(s)")
-                candidate_procedures = list(deliveries)
-            else:
-                print("(No candidate procedures yet)")
-            
-            # Now finish it
-            temp_exp.finish(OutcomeStatus.SUCCESS, summary="Used for retrieval only")
-        except Exception as e:
-            print(f"Could not retrieve candidates: {e}")
+        # Summary
+        print("\n" + "=" * 70)
+        print("SUMMARY")
+        print("=" * 70)
+        print(f"\nDatabase: {DATABASE_PATH}")
+        print(f"Learning: {'✓ Configured' if trodn.learning_coordinator else '✗ Requires OPENAI_API_KEY'}")
+        print(f"Retrieval: {'✓ Configured' if trodn.procedure_retriever else '✗ Requires embedding provider'}")
+        
+        print("\nWhat happened:")
+        print("  • Run 1: Trodn learned procedures from successful execution")
+        print("  • Run 2: Candidate procedures were retrieved and applied")
+        print(f"           → Validation cycle evaluated the applications")
+        print("  • Run 3: Retrieved procedures were applied again")
+        
+        print("\nOpen the UI to explore:")
+        print("  • http://localhost:5173")
+        print("  • See all procedures and their current status")
+        print("  • Review evidence: What led to learning?")
+        print("  • Check applications: Which procedures were attempted?")
+        print("  • Track reliability: Success rate across applications")
 
-    # Execute Run 2 with candidate procedures
-    exp2, status2, output2 = await execute_agent_run(
-        trodn, 2, "customer-456", retrieved_procedures=candidate_procedures
-    )
-    print(f"\nRun 2 completed: {status2.value}")
-    print(f"Output: {output2[:80]}...")
-    if candidate_procedures:
-        print(f"Procedures evaluated: {len(candidate_procedures)}")
-
-    if trodn.learning_coordinator:
-        print("\nLearning cycle (validating procedures from Run 1)...")
-        learning_cycle = LearningCycle(
-            metadata={
-                "goal": "Validate procedures learned in Run 1",
-                "task_type": "customer_data_retrieval",
-            }
-        )
-
-        learned_cycle = await trodn.learn(learning_cycle)
-        print(f"Validation completed")
-        print(f"  Cycle ID: {learned_cycle.id[:8]}...")
-        print(f"  Status: {learned_cycle.status.value}")
-        print(f"  Versions validated: {learned_cycle.metrics.versions_validated}")
-        print(f"  Promoted procedures: {len(learned_cycle.candidate_procedure_ids)}")
-
-    # ===== RUN 3: Retrieval & Application of Promoted Procedures =====
-    print("\nRUN 3: Later Execution (Application Phase)")
-    print("-" * 70)
-
-    promoted_procedures = []
-    if trodn.procedure_retriever:
-        print("Retrieving promoted procedures...")
-        try:
-            temp_exp3 = trodn.experience(
-                "Fetch a customer profile from the partner API",
-                agent_id="customer-operations-agent",
-                task_type="customer_data_retrieval",
-                context={"demo": "openai_agents", "customer_id": "customer-789", "run": 3},
-            )
-            
-            # Retrieve BEFORE finishing
-            deliveries = temp_exp3.recall(
-                context={"task_type": "customer_data_retrieval"}
-            )
-            if deliveries:
-                print(f"Found {len(deliveries)} promoted procedure(s)")
-                for delivery in deliveries:
-                    proc = delivery.retrieved_procedure.procedure if delivery.retrieved_procedure else None
-                    if proc:
-                        print(f"  - {proc.name} (v{proc.version}, status: {proc.latest_status})")
-                promoted_procedures = list(deliveries)
-            else:
-                print("(No promoted procedures yet)")
-            
-            # Now finish it
-            temp_exp3.finish(OutcomeStatus.SUCCESS, summary="Used for retrieval only")
-        except Exception as e:
-            print(f"Could not retrieve procedures: {e}")
-    else:
-        print("Retrieval not configured (missing embedding provider)")
-
-    # Execute Run 3 with promoted procedures
-    exp3, status3, output3 = await execute_agent_run(
-        trodn, 3, "customer-789", retrieved_procedures=promoted_procedures
-    )
-    print(f"\nRun 3 completed: {status3.value}")
-    print(f"Output: {output3[:80]}...")
-    if promoted_procedures:
-        print(f"Procedures applied: {len(promoted_procedures)}")
-
-    # ===== Summary =====
-    print("\n" + "=" * 70)
-    print("SUMMARY: Complete Learning Lifecycle")
-    print("=" * 70)
-
-    print("\nExecution Summary:")
-    print(f"  Run 1 (Learn):     Experience {exp1.experience.id[:8]}... - {status1.value}")
-    print(f"  Run 2 (Validate):  Experience {exp2.experience.id[:8]}... - {status2.value}")
-    print(f"  Run 3 (Apply):     Experience {exp3.experience.id[:8]}... - {status3.value}")
-
-    print(f"\nDatabase: {DATABASE_PATH}")
-    print(f"  Learning: {'Enabled' if trodn.learning_coordinator else 'Disabled'}")
-    print(f"  Retrieval: {'Enabled' if trodn.procedure_retriever else 'Disabled'}")
-
-    print("\nNext Steps:")
-    print("  1. View results in UI dashboard")
-    print("  2. Run this demo again to see procedure recognition")
-    print("  3. Inspect database: sqlite3 examples/trodn.db")
-    print("  4. Modify agent.py to trigger learning scenarios")
-
-    trodn.close()
+    finally:
+        trodn.close()
 
 
 if __name__ == "__main__":
