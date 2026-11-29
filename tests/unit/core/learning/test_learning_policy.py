@@ -253,7 +253,7 @@ class TestLearningPolicy:
 
         assert decision.action == LearningAction.EXTRACT
 
-    def test_skips_success_without_findings(self):
+    def test_extracts_success_without_findings(self):
         experience = make_experience()
         retriever = FakeProcedureRetriever()
         policy = LearningPolicy(retriever)
@@ -264,7 +264,7 @@ class TestLearningPolicy:
             make_diagnosis(experience),
         )
 
-        assert decision.action == LearningAction.SKIP
+        assert decision.action == LearningAction.EXTRACT
         assert retriever.queries == []
 
     def test_retrieval_query_contains_task_and_findings(self):

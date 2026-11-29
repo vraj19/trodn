@@ -1,10 +1,8 @@
-# Virtual Environments
+# Virtual environments
+.venv/
 venv/
 env/
 ENV/
-.venv
-*.egg-info/
-
 
 # Python
 __pycache__/
@@ -28,12 +26,17 @@ wheels/
 .installed.cfg
 *.egg
 
-# Testing
+# Testing and coverage
 .pytest_cache/
-.coverage
-htmlcov/
 .tox/
 .hypothesis/
+.coverage
+.coverage.*
+htmlcov/
+
+# Python tooling
+.ruff_cache/
+.mypy_cache/
 
 # IDE
 .vscode/
@@ -71,9 +74,9 @@ data/
 *.pkl
 *.pickle
 
-# Python tooling
-.ruff_cache/
-.mypy_cache/
+# Node
+**/node_modules/
 
-# Coverage
-.coverage.*
+# Build output
+**/dist/
+*.tsbuildinfo

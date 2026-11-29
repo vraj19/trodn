@@ -7,6 +7,7 @@ members = [
     "packages/trodn-core",
     "packages/trodn-integrations",
     "packages/trodn-sdk",
+    "apps/trodn_console/backend",
 ]
 
 [tool.uv.sources]
@@ -28,6 +29,7 @@ dev = [
 [tool.pytest.ini_options]
 minversion = "8.0"
 testpaths = ["tests"]
+pythonpath = ["."]
 python_files = ["test_*.py", "*_test.py"]
 addopts = "--strict-markers -v"
 asyncio_mode = "strict"
@@ -44,6 +46,7 @@ markers = [
     "llm: tests for llm module",
     "live: tests requiring real external provider API credentials",
     "sdk: tests for the sdk module",
+    "console: tests for console/backend",
 ]
 
 [tool.ruff]

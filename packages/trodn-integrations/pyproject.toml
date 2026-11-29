@@ -12,12 +12,12 @@ authors = [{ name = "Viraj E", email = "vraj.vr10@gmail.com" }]
 
 dependencies = [
     "trodn-core>=0.1,<0.2",
+     "faiss-cpu>=1.8.0",
 ]
 
 [project.optional-dependencies]
 openai = ["openai>=1.40"]
 anthropic = ["anthropic>=0.34"]
-faiss = ["faiss-cpu>=1.8.0"]
 langgraph = ["langgraph>=0.2"]
 openai-agents = ["openai-agents>=0.1"]
 

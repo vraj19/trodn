@@ -7,6 +7,7 @@ from typing import Protocol
 
 from trodn_core.diagnosis.generator import DiagnosisGenerator
 from trodn_core.diagnosis.models import Diagnosis
+from trodn_core.experience.outcomes import Outcome, OutcomeStatus
 from trodn_core.learning.discovery import ExperienceDiscovery
 from trodn_core.learning.models import (
     LearningAction,
@@ -80,7 +81,7 @@ class LearningCoordinator:
         procedure_indexer: ProcedureIndexer,
         semantic_index: SemanticIndex,
         rule_based_generator: DiagnosisGenerator,
-        composite_diagnosis_generator: DiagnosisGenerator,
+        llm_based_generator: DiagnosisGenerator,
         learning_policy: LearningPolicy,
         validator: ProcedureValidator | None = None,
     ) -> None:
@@ -102,7 +103,7 @@ class LearningCoordinator:
         self.event_repository = event_repository
         self.outcome_repository = outcome_repository
         self.rule_based_generator = rule_based_generator
-        self.composite_diagnosis_generator = composite_diagnosis_generator
+        self.llm_based_generator = llm_based_generator
         self.learning_policy = learning_policy
 
     async def run(self, cycle: LearningCycle) -> LearningCycle:
@@ -169,7 +170,7 @@ class LearningCoordinator:
             # Collect persisted diagnosis IDs and approved findings.
             diagnosis_ids: list[str] = []
             findings = []
-            experiences_to_process = []
+            experiences_to_process: list[tuple[str, str, tuple, Outcome, tuple]] = []  # (exp_id, diagnosis_id, findings, outcome, events)
 
             for experience in experiences:
                 events = self.event_repository.get_by_experience_ids(
@@ -205,10 +206,10 @@ class LearningCoordinator:
 
                 self._validate_decision(decision, experience.id)
 
-                # Run composite diagnosis only when the policy requests it.
+                # Run LLM diagnosis only when the policy requests it.
                 if decision.action == LearningAction.DIAGNOSE_WITH_LLM:
                     diagnosis = (
-                        await self.composite_diagnosis_generator.generate(
+                        await self.llm_based_generator.generate(
                             experience=experience,
                             events=events,
                             outcome=outcome,
@@ -244,7 +245,10 @@ class LearningCoordinator:
                         f"Unexpected learning action: {decision.action}"
                     )
 
-                experiences_to_process.append(experience.id)
+                # Store for extraction: include both findings and outcome for per-experience logic
+                experiences_to_process.append(
+                    (experience.id, diagnosis.id, tuple(diagnosis.findings), outcome, events)
+                )
                 findings.extend(diagnosis.findings)
 
             # Update diagnosis metrics.
@@ -262,13 +266,40 @@ class LearningCoordinator:
             )
             self.cycle_repository.update(cycle)
 
-            # Extract only findings approved by LearningPolicy.
-            # Avoid invoking the extractor when there is nothing to extract.
-            extraction_results = (
-                await self.extractor.extract(findings)
-                if findings
-                else ()
-            )
+            # Extract procedures per-experience: from findings if available,
+            # or from successful execution evidence if no findings.
+            # Both sources feed through identical matching and validation.
+            extraction_results = []
+
+            for exp_id, diagnosis_id, exp_findings, outcome, events in (
+                experiences_to_process
+            ):
+                # Events already loaded during diagnosis phase above
+
+                # Retrieve the experience object for extraction
+                experience = next(
+                    (e for e in experiences if e.id == exp_id),
+                    None,
+                )
+
+                if experience is None:
+                    continue
+
+                if exp_findings:
+                    # Problem-based extraction: use findings from diagnosis
+                    exp_results = await self.extractor.extract(exp_findings)
+                    extraction_results.extend(exp_results)
+                elif outcome.status == OutcomeStatus.SUCCESS:
+                    # Success-based extraction: analyze successful execution
+                    # Only attempt if no findings and outcome is successful
+                    exp_results = await self.extractor.extract_from_experience(
+                        experience,
+                        events,
+                        outcome,
+                    )
+                    extraction_results.extend(exp_results)
+
+            extraction_results = tuple(extraction_results)
 
             candidate_ids = []
             matched_count = 0
@@ -366,13 +397,13 @@ class LearningCoordinator:
             self.cycle_repository.update(cycle)
 
             # Mark each experience processed.
-            for experience_id in experiences_to_process:
+            for exp_id, _, _, _, _ in experiences_to_process:
                 self.history_repository.update_status(
                     cycle_id,
-                    experience_id,
+                    exp_id,
                     LearningExperienceStatus.PROCESSED,
                 )
-                processed_ids.add(experience_id)
+                processed_ids.add(exp_id)
 
             return self._complete(cycle)
 
@@ -573,6 +604,10 @@ class LearningCoordinator:
                 for finding_id in version.source_finding_ids
                 if finding_id in finding_to_experience
             }
+
+            # Also exclude source experience from success-based extraction
+            if version.source_experience_id:
+                source_experience_ids.add(version.source_experience_id)
 
             evidence = []
 

@@ -1,0 +1,13 @@
+
+{
+  "name": "trodn",
+  "private": true,
+  "workspaces": [
+    "apps/trodn_console/frontend"
+  ],
+  "scripts": {
+    "console:dev": "npm run dev --workspace trodn-console-frontend",
+    "console:build": "npm run build --workspace trodn-console-frontend",
+    "console:test": "npm run test --workspace trodn-console-frontend"
+  }
+}

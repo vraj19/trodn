@@ -99,6 +99,18 @@ class LearningPolicy:
             )
 
         if not diagnosis.findings:
+            # Success-based extraction possible if outcome is successful
+            if outcome.status == OutcomeStatus.SUCCESS:
+                return self._decision(
+                    experience.id,
+                    LearningAction.EXTRACT,
+                    reasons=(
+                        "No diagnostic findings, but execution succeeded.",
+                        "Success-based extraction may identify reusable patterns.",
+                    ),
+                )
+
+            # Cannot extract from failure without findings
             return self._decision(
                 experience.id,
                 LearningAction.SKIP,

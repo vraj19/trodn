@@ -22,7 +22,10 @@ def test_config_rejects_empty_database_path():
         TrodnConfig(database_path="   ")
 
 
-def test_factory_creates_local_recording_instance(tmp_path):
+def test_factory_creates_local_recording_instance(tmp_path, monkeypatch):
+    # Ensure no auto-detection from env
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    
     path = tmp_path / "trodn.db"
 
     trodn = create_local_trodn(
@@ -35,17 +38,22 @@ def test_factory_creates_local_recording_instance(tmp_path):
         assert trodn.event_repository is not None
         assert trodn.outcome_repository is not None
         assert trodn.procedure_retriever is None
+        assert trodn.learning_coordinator is None
     finally:
         trodn.close()
 
 
-def test_local_creates_recording_instance(tmp_path):
+def test_local_creates_recording_instance(tmp_path, monkeypatch):
+    # Ensure no auto-detection from env
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    
     trodn = Trodn.local(path=str(tmp_path / "trodn.db"))
 
     try:
         assert trodn.experience_repository is not None
         assert trodn.event_repository is not None
         assert trodn.outcome_repository is not None
+        assert trodn.procedure_retriever is None
     finally:
         trodn.close()
 

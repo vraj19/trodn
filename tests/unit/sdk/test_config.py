@@ -5,26 +5,24 @@ from trodn.config import TrodnConfig
 
 pytestmark = pytest.mark.sdk
 
-def test_learning_dependencies_must_be_provided_together():
+def test_learning_requires_embedding_provider_and_llm_client():
     with pytest.raises(
         ValueError,
-        match="Learning configuration is incomplete",
+        match="embedding_provider is required when learning is configured",
     ):
         TrodnConfig(
             extractor=object(),
         )
 
 
-def test_learning_requires_embedding_provider():
+def test_learning_requires_llm_client():
     with pytest.raises(
         ValueError,
-        match="embedding_provider is required",
+        match="llm_client is required when learning is configured",
     ):
         TrodnConfig(
             extractor=object(),
-            rule_based_generator=object(),
-            composite_diagnosis_generator=object(),
-            learning_policy=object(),
+            embedding_provider=object(),
         )
 
 

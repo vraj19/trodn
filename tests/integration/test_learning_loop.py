@@ -188,7 +188,7 @@ class FakeRuleBasedGenerator:
         )
 
 
-class FakeCompositeDiagnosisGenerator:
+class FakeLLMBasedDiagnosisGenerator:
     def __init__(self):
         self.calls = []
 
@@ -196,7 +196,7 @@ class FakeCompositeDiagnosisGenerator:
         self.calls.append(experience.id)
 
         raise AssertionError(
-            "Composite diagnosis should not be called in this test."
+            "LLM-based diagnosis should not be called in this test."
         )
 
 
@@ -262,7 +262,7 @@ def create_coordinator(
     semantic_index = FakeSemanticIndex()
 
     rule_based_generator = FakeRuleBasedGenerator(diagnoses)
-    composite_diagnosis_generator = FakeCompositeDiagnosisGenerator()
+    llm_based_generator = FakeLLMBasedDiagnosisGenerator()
     learning_policy = FakeLearningPolicy(decisions)
 
     coordinator = LearningCoordinator(
@@ -279,7 +279,7 @@ def create_coordinator(
         procedure_indexer=indexer,
         semantic_index=semantic_index,
         rule_based_generator=rule_based_generator,
-        composite_diagnosis_generator=composite_diagnosis_generator,
+        llm_based_generator=llm_based_generator,
         learning_policy=learning_policy,
         validator=validator,
     )
@@ -298,7 +298,7 @@ def create_coordinator(
         "indexer": indexer,
         "semantic_index": semantic_index,
         "rule_generator": rule_based_generator,
-        "composite_generator": composite_diagnosis_generator,
+        "llm_generator": llm_based_generator,
         "policy": learning_policy,
     }
 

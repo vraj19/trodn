@@ -110,6 +110,7 @@ class ProcedureVersion:
     warnings: tuple[str, ...] = ()
 
     source_finding_ids: tuple[str, ...] = ()
+    source_experience_id: str | None = None
 
     created_at: datetime = field(default_factory=utc_now)
 
