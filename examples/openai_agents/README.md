@@ -2,14 +2,6 @@
 
 This example demonstrates how to integrate Trodn into an OpenAI Agents SDK agent. The agent executes tasks, Trodn records experiences, extracts reusable procedures, validates them, and applies them in future runs.
 
-## What This Demonstrates
-
-- **Experience recording**: Agent execution with full event capture
-- **Procedure retrieval**: Agents retrieve candidate and validated procedures
-- **Explicit application tracking**: Agent explicitly reports which procedures it follows
-- **Learning cycles**: Extract procedures from success, validate with application evidence, promote with reliability
-- **Three-phase workflow**: Learn → Validate → Reuse
-
 ## Scenario
 
 A customer operations agent fetches customer profiles from a simulated partner API that returns HTTP 429 (rate limit) on first attempt.
@@ -111,38 +103,6 @@ from trodn import LearningCycle
 cycle = await trodn.learn(
     LearningCycle(metadata={"goal": "...", "task_type": "..."})
 )
-```
-
-## Key Files
-
-- **demo.py**: Three-run orchestration with learning cycles after each run
-- **agent.py**: Customer operations agent with three tools:
-  - `fetch_customer_profile`: Calls partner API, records events
-  - `wait_before_retry`: Explicit retry backoff, records delay
-  - `report_procedure_applied`: Agent reports when it follows a procedure
-- **DemoContext**: Developer-created context holding experience, API client, and procedure tracking
-
-## Database Schema
-
-- **experiences**: Agent execution records with task context and outcomes
-- **execution_events**: Individual actions (tool calls, inputs, outputs)
-- **learning_cycles**: Learning runs with extraction and validation results
-- **procedure_versions**: Extracted procedures with CANDIDATE/UNDER_VALIDATION/PROMOTED status
-- **delivery_records**: Tracking of procedure application
-
-## What Developers Need to Know
-
-**Three responsibilities:**
-1. Initialize Trodn
-2. Record events via `experience.record_event()` as your agent executes
-3. Mark procedures applied via `delivery.mark_used()` and finish with outcome
-
-**Everything else** (learning, extraction, validation, promotion) happens inside Trodn.
-
-**No internal imports needed:**
-```python
-# Public SDK exports what developers need
-from trodn import TrodnConfig, create_local_trodn, OutcomeStatus, LearningCycle, EventType
 ```
 
 ## Extending the Demo
