@@ -1,6 +1,12 @@
 # Trodn
 
-Trodn is a local-first learning layer for agent workflows. Your agent runs tasks, Trodn records execution evidence, diagnoses outcomes, extracts reusable procedures, retrieves relevant procedures for future runs, and tracks their validation and reliability over time.
+**Your agent runs tasks. Trodn learns.**
+
+*A local-first, framework-agnostic procedural learning layer for AI agents.*
+
+Trodn records execution evidence, diagnoses outcomes, extracts reusable procedures, retrieves relevant procedures for future runs, and tracks their validation and reliability over time.
+
+Learned procedures remain available across future runs, sessions, and frameworks, allowing agents to build on experience rather than rediscover successful approaches.
 
 ## Trodn Console
 
