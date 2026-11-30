@@ -6,8 +6,16 @@ Trodn is a local-first learning layer for agent workflows. Your agent runs tasks
 
 Visualize agent experiences, learned procedures, and their validation and reliability.
 
+**Procedure Library**
+
+Browse discovered procedures, their descriptions, versions, and validation status.
 ![Trodn Console Overview](docs/images/console-overview.png)
 
+---
+
+**Procedure Application Reliability**
+
+Track successful and failed applications, eligible runs, and the reliability of learned procedures over time.
 ![Procedure Reliability](docs/images/procedure-reliability.png)
 
 ## Repository Layout
