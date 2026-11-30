@@ -147,7 +147,10 @@ function App() {
       <aside className="sidebar">
         <div className="brand">
           <div className="brand-mark">t</div>
-          <span>trodn</span>
+          <div className="brand-copy">
+            <span>trodn</span>
+          </div>
+          <p className="brand-tagline">Your agent runs tasks. Trodn learns.</p>
         </div>
 
         <div className="sidebar-label">WORKSPACE</div>

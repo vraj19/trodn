@@ -67,15 +67,38 @@ select:focus-visible {
 }
 
 .brand {
-  display: flex;
-  align-items: center;
-  gap: 11px;
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  column-gap: 11px;
+  row-gap: 8px;
+  align-items: start;
   padding: 0 10px;
-  margin-bottom: 62px;
+  margin-bottom: 48px;
   color: #2c3e50;
+}
+
+.brand-copy {
+  display: block;
+  min-width: 0;
+}
+
+.brand-copy > span {
+  display: block;
   font-size: 22px;
   font-weight: 700;
   letter-spacing: -1px;
+}
+
+.brand-tagline {
+  grid-column: 1 / -1;
+  max-width: 180px;
+  margin: 0;
+  color: #6a737d;
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0;
+  line-height: 1.35;
+  white-space: normal;
 }
 
 .brand-mark {
@@ -923,7 +946,7 @@ h1 {
     padding: 0;
   }
 
-  .brand > span,
+  .brand-copy,
   .sidebar-label {
     display: none;
   }
@@ -970,7 +993,11 @@ h1 {
     margin-bottom: 18px;
   }
 
-  .brand > span {
+  .brand-copy {
+    display: flex;
+  }
+
+  .brand-copy > span {
     display: inline;
     font-size: 22px;
   }
