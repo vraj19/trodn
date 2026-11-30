@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from enum import Enum
 from math import isfinite, sqrt
 
+from trodn_core.procedures.models import ProcedureVersionStatus
 from trodn_core.retrieval.models import (
     RetrievedProcedure,
     ReuseDecision,
@@ -141,6 +142,7 @@ class SelectionAssessment:
     relevance_score: float
     reliability_score: float
     applicability_score: float
+    validation_status: ProcedureVersionStatus
     suggested_decision: ReuseDecision
     tier: SelectionTier
     reliability_mean: float
@@ -208,6 +210,7 @@ class SelectionPolicy:
                 relevance_score=0.0,
                 reliability_score=0.0,
                 applicability_score=0.0,
+                validation_status=retrieved.version.status,
                 suggested_decision=ReuseDecision.EXPLORE,
                 tier=SelectionTier.IGNORE,
                 reliability_mean=0.0,
@@ -294,6 +297,7 @@ class SelectionPolicy:
             relevance_score=relevance,
             reliability_score=reliability_estimate.lower_bound,
             applicability_score=applicability,
+            validation_status=retrieved.version.status,
             suggested_decision=self._decision(tier),
             tier=tier,
             reliability_mean=reliability_estimate.mean,

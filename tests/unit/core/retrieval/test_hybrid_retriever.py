@@ -64,7 +64,7 @@ def semantic_matcher():
 @pytest.fixture
 def retriever(procedure_repository, semantic_matcher):
     procedure_repository.search.return_value = ()
-    semantic_matcher.match.return_value = ()
+    semantic_matcher.match_candidates.return_value = ()
 
     return HybridProcedureRetriever(
         procedure_repository=procedure_repository,
@@ -104,7 +104,7 @@ def test_retrieves_semantic_results(
     procedure = create_procedure()
     version = create_version()
 
-    semantic_matcher.match.return_value = (
+    semantic_matcher.match_candidates.return_value = (
         SemanticMatch(
             procedure_version_id=version.id,
             similarity=0.95,
@@ -138,7 +138,7 @@ def test_fuses_keyword_and_semantic_results(
     procedure_repository.get_version.return_value = version
     procedure_repository.get.return_value = procedure
 
-    semantic_matcher.match.return_value = (
+    semantic_matcher.match_candidates.return_value = (
         SemanticMatch(
             procedure_version_id=version.id,
             similarity=0.95,
@@ -170,7 +170,7 @@ def test_falls_back_to_keyword_when_semantic_provider_fails(
 
     procedure_repository.search.return_value = (version,)
     procedure_repository.get.return_value = procedure
-    semantic_matcher.match.return_value = None
+    semantic_matcher.match_candidates.return_value = None
 
     result = retriever.retrieve(
         RetrievalQuery(
@@ -199,7 +199,7 @@ def test_skips_missing_semantic_versions(
     procedure_repository,
     semantic_matcher,
 ):
-    semantic_matcher.match.return_value = (
+    semantic_matcher.match_candidates.return_value = (
         SemanticMatch(
             procedure_version_id="missing-version",
             similarity=0.9,
@@ -217,7 +217,7 @@ def test_skips_missing_semantic_versions(
     assert result.total_candidates == 0
 
 
-def test_skips_non_validated_versions(
+def test_skips_non_retrievable_versions(
     retriever,
     procedure_repository,
 ):
@@ -308,8 +308,12 @@ def test_uses_candidate_limit_at_least_max_results(
     procedure_repository.search.assert_called_once_with(
         "database recovery",
         10,
+        statuses=(
+            ProcedureVersionStatus.VALIDATED,
+            ProcedureVersionStatus.UNDER_VALIDATION,
+        ),
     )
-    semantic_matcher.match.assert_called_once_with(
+    semantic_matcher.match_candidates.assert_called_once_with(
         "database recovery",
         10,
     )
@@ -332,7 +336,7 @@ def test_rejects_invalid_configuration(candidate_limit, rrf_k):
         )
 
 
-def test_applies_applicability_filter_before_max_results(
+def test_applies_applicability_assessment_before_max_results(
     retriever,
     procedure_repository,
 ):
@@ -370,7 +374,11 @@ def test_applies_applicability_filter_before_max_results(
     )
 
     assert len(result.procedures) == 1
-    assert result.procedures[0].version.id == "version-2"
+    assert result.procedures[0].version.id == "version-1"
+    assert (
+        result.procedures[0].applicability.decision
+        == ReuseDecision.EXPLORE
+    )
     assert result.total_candidates == 2
 
 def test_returns_latest_validated_version_per_procedure(
@@ -416,7 +424,7 @@ def test_deduplicates_keyword_and_semantic_results(
     procedure_repository.get_version.return_value = version
     procedure_repository.get.return_value = procedure
 
-    semantic_matcher.match.return_value = (
+    semantic_matcher.match_candidates.return_value = (
         SemanticMatch(
             procedure_version_id=version.id,
             similarity=0.95,
@@ -465,7 +473,7 @@ def configure_semantic_candidate(
     procedure_repository.get_version.return_value = version
     procedure_repository.get.return_value = procedure
 
-    semantic_matcher.match.return_value = (
+    semantic_matcher.match_candidates.return_value = (
         SemanticMatch(
             procedure_version_id=version.id,
             similarity=0.95,
@@ -517,6 +525,10 @@ def test_attaches_reliability_assessment(
     retrieved = result.procedures[0]
 
     assert retrieved.selection is not None
+    assert (
+        retrieved.selection.validation_status
+        == ProcedureVersionStatus.VALIDATED
+    )
     assert retrieved.selection.reliability_runs == 10
     assert retrieved.selection.reliability_mean > 0.5
 
@@ -525,6 +537,50 @@ def test_attaches_reliability_assessment(
     call_kwargs = reliability_call.call_args.kwargs
 
     assert call_kwargs["procedure_version_ids"] == (version.id,)
+
+
+def test_direct_source_experience_is_added_to_reliability_attribution(
+    procedure_repository,
+    semantic_matcher,
+    monkeypatch,
+):
+    from trodn_core.retrieval import hybrid_retriever
+
+    version = replace(
+        create_version(),
+        source_experience_id="success-source-experience",
+    )
+
+    procedure, version = configure_semantic_candidate(
+        procedure_repository,
+        semantic_matcher,
+        version=version,
+    )
+
+    reliability_call = MagicMock(return_value={})
+    monkeypatch.setattr(
+        hybrid_retriever,
+        "get_reliability_stats",
+        reliability_call,
+    )
+
+    retriever = HybridProcedureRetriever(
+        procedure_repository=procedure_repository,
+        semantic_matcher=semantic_matcher,
+        event_repository=MagicMock(),
+        outcome_repository=MagicMock(),
+        diagnosis_repository=MagicMock(),
+    )
+
+    result = retriever.retrieve(
+        RetrievalQuery(task_description="database recovery")
+    )
+
+    assert result.has_results
+    call_kwargs = reliability_call.call_args.kwargs
+    assert call_kwargs["source_experience_ids"] == {
+        version.id: ("success-source-experience",)
+    }
 
 
 def test_excludes_source_experiences_from_reliability_attribution(
@@ -622,6 +678,10 @@ def test_selection_is_attached_when_no_historical_usage_exists(
     retrieved = result.procedures[0]
 
     assert retrieved.selection is not None
+    assert (
+        retrieved.selection.validation_status
+        == ProcedureVersionStatus.VALIDATED
+    )
     assert retrieved.selection.reliability_runs == 0
 
 

@@ -154,6 +154,7 @@ class RetrievalResult:
                             "relevance_score": item.selection.relevance_score,
                             "reliability_score": item.selection.reliability_score,
                             "applicability_score": item.selection.applicability_score,
+                            "validation_status": item.selection.validation_status.value,
                             "suggested_decision": item.selection.suggested_decision.value,
                             "tier": item.selection.tier.value,
                             "reliability_mean": item.selection.reliability_mean,
@@ -178,7 +179,7 @@ class RetrievalResult:
             return "No relevant procedures were found."
 
         sections = [
-            "The following validated procedures may help with the task.",
+            "The following retrieved procedures may help with the task.",
             "Treat them as guidance, not unconditional commands.",
         ]
 
@@ -214,6 +215,7 @@ class RetrievalResult:
                 sections.append(
                     f"\nSelection tier: {selection.tier.value.upper()}"
                     f"\nSuggested decision: {selection.suggested_decision.value}"
+                    f"\nValidation status: {selection.validation_status.value}"
                     f"\nUsage guidance: {usage_guidance}"
                     f"\nSelection score: {selection.score:.4f}"
                     f"\nReliability mean: {selection.reliability_mean:.3f}"

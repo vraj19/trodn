@@ -67,7 +67,7 @@ class TestApplicabilityPolicy:
 
         assert result.decision == ReuseDecision.REUSE
 
-    def test_not_applicable_when_applicability_does_not_match(self):
+    def test_explore_when_applicability_does_not_match(self):
         policy = ApplicabilityPolicy()
 
         result = policy.assess(
@@ -77,7 +77,7 @@ class TestApplicabilityPolicy:
             ),
         )
 
-        assert result.decision == ReuseDecision.NOT_APPLICABLE
+        assert result.decision == ReuseDecision.EXPLORE
 
     def test_explore_when_applicability_is_missing(self):
         policy = ApplicabilityPolicy()
@@ -156,7 +156,7 @@ class TestApplicabilityPolicy:
             for reason in result.reasons
         )
 
-    def test_not_applicable_takes_priority_over_constraints(self):
+    def test_explore_takes_priority_over_constraints(self):
         policy = ApplicabilityPolicy()
 
         result = policy.assess(
@@ -170,9 +170,9 @@ class TestApplicabilityPolicy:
             ),
         )
 
-        assert result.decision == ReuseDecision.NOT_APPLICABLE
+        assert result.decision == ReuseDecision.EXPLORE
 
-    def test_not_applicable_takes_priority_over_warnings(self):
+    def test_explore_takes_priority_over_warnings(self):
         policy = ApplicabilityPolicy()
 
         result = policy.assess(
@@ -185,7 +185,7 @@ class TestApplicabilityPolicy:
             ),
         )
 
-        assert result.decision == ReuseDecision.NOT_APPLICABLE
+        assert result.decision == ReuseDecision.EXPLORE
 
     def test_explore_when_applicability_missing_even_with_warnings(self):
         policy = ApplicabilityPolicy()

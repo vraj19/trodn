@@ -6,11 +6,11 @@ This example demonstrates how to integrate Trodn into an OpenAI Agents SDK agent
 
 A customer operations agent fetches customer profiles from a simulated partner API that returns HTTP 429 (rate limit) on first attempt.
 
-**Run 1 (Learn)**: Agent fails without retry strategy. Trodn records the failure and extracts a "retry with backoff" procedure.
+**Run 1 (Learn)**: Agent executes the task successfully after handling the initial rate-limit response. Trodn records the experience and extracts a candidate procedure.
 
-**Run 2 (Validate)**: Agent retrieves the candidate procedure, explicitly applies it, and succeeds. Trodn validates using application evidence.
+**Run 2 (Evaluate)**: AAgent retrieves the candidate procedure and explicitly applies it. Trodn records the application and resulting outcome as independent validation evidence.
 
-**Run 3 (Reuse)**: Agent retrieves the validated procedure, applies it again, building reliability evidence.
+**Run 3 (Reuse / Evidence)**: Agent retrieves the procedure again and applies it, adding more independent application evidence.
 
 ## Setup
 

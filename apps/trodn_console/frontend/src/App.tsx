@@ -470,7 +470,10 @@ function ProcedureView({
             onSelect={setActiveVersionId}
           />
 
-          <ProvenanceSection findings={activeVersion.source_findings} />
+          <ProvenanceSection
+            findings={activeVersion.source_findings}
+            sourceExperienceId={activeVersion.source_experience_id}
+          />
 
           <ReliabilitySection
             reliability={activeVersion.reliability}
@@ -551,8 +554,10 @@ function VersionHistory({
 
 function ProvenanceSection({
   findings,
+  sourceExperienceId,
 }: {
   findings: SourceFinding[];
+  sourceExperienceId?: string | null;
 }) {
   return (
     <DetailSection title="Learning provenance">
@@ -560,8 +565,17 @@ function ProvenanceSection({
         Original findings that contributed to this procedure version.
       </p>
 
-      {!findings?.length ? (
+      {!findings?.length && !sourceExperienceId ? (
         <p className="muted">No source findings recorded.</p>
+      ) : !findings?.length ? (
+        <div className="evidence-list">
+          <article className="evidence-card">
+            <p>
+              Success-based provenance: source experience{" "}
+              <code>{sourceExperienceId}</code>
+            </p>
+          </article>
+        </div>
       ) : (
         <div className="evidence-list">
           {findings.map((finding) => (

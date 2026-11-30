@@ -45,9 +45,10 @@ class ApplicabilityPolicy:
 
         if not applicable:
             return ApplicabilityAssessment(
-                decision=ReuseDecision.NOT_APPLICABLE,
+                decision=ReuseDecision.EXPLORE,
                 reasons=(
-                    "Declared applicability does not match the task.",
+                    "Declared applicability could not be established through "
+                    "text matching. Further assessment is required.",
                 ),
             )
 

@@ -32,7 +32,12 @@ from trodn_core.storage.repositories import (
 
 
 class HybridProcedureRetriever:
-    """Retrieve, assess, and select validated procedures."""
+    """Retrieve, assess, and select retrievable procedures."""
+
+    RETRIEVABLE_STATUSES = (
+        ProcedureVersionStatus.VALIDATED,
+        ProcedureVersionStatus.UNDER_VALIDATION,
+    )
 
     def __init__(
         self,
@@ -216,8 +221,15 @@ class HybridProcedureRetriever:
     ) -> dict[str, tuple[str, ...]]:
         """Resolve procedure source findings to source experiences."""
 
+        source_experience_ids: dict[str, tuple[str, ...]] = {}
+        for item in candidates:
+            if item.version.source_experience_id:
+                source_experience_ids[item.version.id] = (
+                    item.version.source_experience_id,
+                )
+
         if self.diagnosis_repository is None:
-            return {}
+            return source_experience_ids
 
         finding_ids = tuple(
             dict.fromkeys(
@@ -228,7 +240,7 @@ class HybridProcedureRetriever:
         )
 
         if not finding_ids:
-            return {}
+            return source_experience_ids
 
         diagnoses = self.diagnosis_repository.get_by_finding_ids(
             finding_ids
@@ -243,18 +255,18 @@ class HybridProcedureRetriever:
                         diagnosis.experience_id
                     )
 
-        source_experience_ids: dict[str, tuple[str, ...]] = {}
-
         for item in candidates:
             version_id = item.version.id
-
             experiences = {
                 experience_by_finding[finding_id]
                 for finding_id in item.version.source_finding_ids
                 if finding_id in experience_by_finding
             }
 
-            source_experience_ids[version_id] = tuple(experiences)
+            if item.version.source_experience_id:
+                experiences.add(item.version.source_experience_id)
+
+            source_experience_ids[version_id] = tuple(sorted(experiences))
 
         return source_experience_ids
 
@@ -265,7 +277,11 @@ class HybridProcedureRetriever:
     ) -> tuple[RetrievedProcedure, ...]:
         """Retrieve and resolve BM25 results."""
 
-        versions = self.procedure_repository.search(query, limit)
+        versions = self.procedure_repository.search(
+            query,
+            limit,
+            statuses=self.RETRIEVABLE_STATUSES,
+        )
 
         results = []
         seen_ids = set()
@@ -294,7 +310,7 @@ class HybridProcedureRetriever:
         Keyword retrieval remains available in that case.
         """
 
-        matches = self.semantic_matcher.match(query, limit)
+        matches = self.semantic_matcher.match_candidates(query, limit)
 
         if matches is None:
             return ()
@@ -331,9 +347,9 @@ class HybridProcedureRetriever:
         self,
         version: ProcedureVersion,
     ) -> RetrievedProcedure | None:
-        """Resolve a validated version into a complete retrieval object."""
+        """Resolve a retrievable version into a complete retrieval object."""
 
-        if version.status != ProcedureVersionStatus.VALIDATED:
+        if version.status not in self.RETRIEVABLE_STATUSES:
             return None
 
         procedure = self.procedure_repository.get(version.procedure_id)

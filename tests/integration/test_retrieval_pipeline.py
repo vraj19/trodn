@@ -72,8 +72,7 @@ def test_validated_procedure_can_be_indexed_and_retrieved(tmp_path):
         applicability=("database recovery",),
     )
 
-    # Under-validation procedure: eligible for candidate matching,
-    # but not normal retrieval.
+    # Under-validation procedure: now eligible for normal retrieval.
     candidate_procedure = Procedure(
         name="Database connection recovery",
         description="Investigate and recover database connections.",
@@ -163,7 +162,8 @@ def test_validated_procedure_can_be_indexed_and_retrieved(tmp_path):
         candidate_version.id,
     }
 
-    # Hybrid retrieval must still expose validated procedures only.
+    # Hybrid retrieval should expose both validated and under-validation
+    # procedures.
     retriever = HybridProcedureRetriever(
         procedure_repository=procedure_repository,
         semantic_matcher=semantic_matcher,
@@ -178,17 +178,28 @@ def test_validated_procedure_can_be_indexed_and_retrieved(tmp_path):
     )
 
     assert result.has_results
-    assert result.total_candidates == 1
-    assert len(result.procedures) == 1
+    assert result.total_candidates == 2
+    assert len(result.procedures) == 2
 
-    retrieved = result.procedures[0]
+    retrieved_ids = {
+        item.version.id
+        for item in result.procedures
+    }
 
-    assert retrieved.procedure.id == procedure.id
-    assert retrieved.version.id == validated_version.id
+    assert retrieved_ids == {
+        validated_version.id,
+        candidate_version.id,
+    }
+
+    retrieved = next(
+        item
+        for item in result.procedures
+        if item.version.id == validated_version.id
+    )
 
     # Both retrieval channels should find the validated procedure.
-    assert retrieved.keyword_rank == 1
-    assert retrieved.semantic_rank == 1
+    assert retrieved.keyword_rank is not None
+    assert retrieved.semantic_rank is not None
 
     assert retrieved.rrf_score > 0
 
@@ -198,10 +209,15 @@ def test_validated_procedure_can_be_indexed_and_retrieved(tmp_path):
 
     serialized = result.to_dict()
 
-    assert serialized["total_candidates"] == 1
+    assert serialized["total_candidates"] == 2
     assert (
         serialized["procedures"][0]["version"]
         == validated_version.version
+    )
+    assert (
+        serialized["procedures"][0]["selection"] is None
+        or "validation_status"
+        in serialized["procedures"][0]["selection"]
     )
 
     prompt = result.to_prompt()
@@ -209,8 +225,8 @@ def test_validated_procedure_can_be_indexed_and_retrieved(tmp_path):
     assert "Database recovery" in prompt
     assert "Check database health." in prompt
 
-    # Under-validation candidates must not leak into normal retrieval.
-    assert candidate_procedure.name not in prompt
+    # Under-validation procedures are now visible in normal retrieval.
+    assert candidate_procedure.name in prompt
 
     # Promote the candidate version and refresh the semantic index.
     promoted_candidate = replace(

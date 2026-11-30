@@ -63,9 +63,18 @@ async def run_agent(trodn, customer_id: str) -> tuple:
     if deliveries:
         procedure_instructions = "\n\nRECOMMENDED PROCEDURES FROM PRIOR LEARNING:\n"
         for delivery in deliveries:
-            proc = delivery.retrieved_procedure.procedure if delivery.retrieved_procedure else None
+            retrieved = delivery.retrieved_procedure
+            proc = retrieved.procedure if retrieved else None
+            version = retrieved.version if retrieved else None
             if proc:
-                procedure_instructions += f"\n• {proc.name} (v{proc.version})\n"
+                version_text = (
+                    f"v{version.version}"
+                    if version is not None
+                    else "unknown version"
+                )
+                procedure_instructions += (
+                    f"\n• {proc.name} ({version_text})\n"
+                )
                 if proc.description:
                     procedure_instructions += f"  {proc.description}\n"
 
@@ -99,7 +108,54 @@ async def run_agent(trodn, customer_id: str) -> tuple:
     status = OutcomeStatus.SUCCESS if api.succeeded else OutcomeStatus.FAILURE
     experience.finish(status, summary=str(result.final_output))
 
-    return status, result.final_output, list(deliveries) if deliveries else []
+    retrieved = list(deliveries) if deliveries else []
+    applied_count = len(context.applied_procedures)
+    return status, result.final_output, retrieved, applied_count
+
+
+def print_retrieved_procedures(deliveries) -> None:
+    if not deliveries:
+        print("No procedures retrieved.")
+        return
+
+    print("Retrieved procedures:")
+
+    for delivery in deliveries:
+        retrieved = delivery.retrieved_procedure
+        procedure = retrieved.procedure if retrieved else None
+        version = retrieved.version if retrieved else None
+
+        if procedure and version:
+            print(
+                f"  - {procedure.name} "
+                f"(v{version.version}, status: {version.status})"
+            )
+            if retrieved.selection is not None:
+                selection = retrieved.selection
+                print("    SelectionAssessment:")
+                print(
+                    "      decision="
+                    f"{selection.suggested_decision.value}, "
+                    f"tier={selection.tier.value}, "
+                    f"score={selection.score:.3f}"
+                )
+                print(
+                    "      components="
+                    f"(relevance={selection.relevance_score:.3f}, "
+                    f"reliability={selection.reliability_score:.3f}, "
+                    f"applicability={selection.applicability_score:.3f})"
+                )
+                print(
+                    "      reliability="
+                    f"(mean={selection.reliability_mean:.3f}, "
+                    f"lower_bound={selection.reliability_lower_bound:.3f}, "
+                    f"runs={selection.reliability_runs})"
+                )
+            elif retrieved.applicability is not None:
+                print(
+                    "    SelectionAssessment: unavailable "
+                    f"(applicability={retrieved.applicability.decision.value})"
+                )
 
 
 async def main(config: TrodnConfig | None = None) -> None:
@@ -129,10 +185,11 @@ async def main(config: TrodnConfig | None = None) -> None:
         # RUN 1: Learn
         print("\n[RUN 1] Agent works, Trodn learns the pattern")
         print("-" * 70)
-        status1, output1, procs1 = await run_agent(trodn, "customer-123")
+        status1, output1, procs1, applied1 = await run_agent(trodn, "customer-123")
         print(f"Status: {status1.value}")
         print(f"Output: {output1[:60]}...")
         print(f"Procedures retrieved: {len(procs1)}")
+        print(f"Procedures applied: {applied1}")
 
         print("\nTrodn learning cycle (extracting procedures from successful execution)...")
         cycle1 = await run_learning(trodn, "Learn from customer API retrieval experience")
@@ -143,15 +200,12 @@ async def main(config: TrodnConfig | None = None) -> None:
         # RUN 2: Retrieve and apply candidate procedure
         print("\n[RUN 2] Retrieve candidate procedure and apply")
         print("-" * 70)
-        status2, output2, procs2 = await run_agent(trodn, "customer-456")
+        status2, output2, procs2, applied2 = await run_agent(trodn, "customer-456")
         print(f"Status: {status2.value}")
         print(f"Output: {output2[:60]}...")
         print(f"Procedures retrieved: {len(procs2)}")
-        if procs2:
-            for delivery in procs2:
-                proc = delivery.retrieved_procedure.procedure if delivery.retrieved_procedure else None
-                if proc:
-                    print(f"  - {proc.name} (v{proc.version}, status: {proc.latest_status})")
+        print(f"Procedures applied: {applied2}")
+        print_retrieved_procedures(procs2)
 
         print("\nTrodn learning cycle (evaluating procedure applications)...")
         cycle2 = await run_learning(trodn, "Validate procedures from Run 1")
@@ -164,15 +218,12 @@ async def main(config: TrodnConfig | None = None) -> None:
         # RUN 3: Retrieve and reuse
         print("\n[RUN 3] Retrieve and apply again (reliability evidence)")
         print("-" * 70)
-        status3, output3, procs3 = await run_agent(trodn, "customer-789")
+        status3, output3, procs3, applied3 = await run_agent(trodn, "customer-789")
         print(f"Status: {status3.value}")
         print(f"Output: {output3[:60]}...")
         print(f"Procedures retrieved: {len(procs3)}")
-        if procs3:
-            for delivery in procs3:
-                proc = delivery.retrieved_procedure.procedure if delivery.retrieved_procedure else None
-                if proc:
-                    print(f"  - {proc.name} (v{proc.version}, status: {proc.latest_status})")
+        print(f"Procedures applied: {applied3}")
+        print_retrieved_procedures(procs3)
 
         # Summary
         print("\n" + "=" * 70)
@@ -182,11 +233,19 @@ async def main(config: TrodnConfig | None = None) -> None:
         print(f"Learning: {'✓ Configured' if trodn.learning_coordinator else '✗ Requires OPENAI_API_KEY'}")
         print(f"Retrieval: {'✓ Configured' if trodn.procedure_retriever else '✗ Requires embedding provider'}")
         
-        print("\nWhat happened:")
-        print("  • Run 1: Trodn learned procedures from successful execution")
-        print("  • Run 2: Candidate procedures were retrieved and applied")
-        print(f"           → Validation cycle evaluated the applications")
-        print("  • Run 3: Retrieved procedures were applied again")
+        print("\nExecution summary:")
+        print(
+            "  • Run 1: "
+            f"status={status1.value}, retrieved={len(procs1)}, applied={applied1}"
+        )
+        print(
+            "  • Run 2: "
+            f"status={status2.value}, retrieved={len(procs2)}, applied={applied2}"
+        )
+        print(
+            "  • Run 3: "
+            f"status={status3.value}, retrieved={len(procs3)}, applied={applied3}"
+        )
         
         print("\nOpen the UI to explore:")
         print("  • http://localhost:5173")

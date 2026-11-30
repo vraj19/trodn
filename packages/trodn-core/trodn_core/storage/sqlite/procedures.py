@@ -325,9 +325,10 @@ class SQLiteProcedureRepository(ProcedureRepository):
                 INSERT INTO procedure_versions (
                     id, procedure_id, version, status, created_at,
                     applicability, preconditions, expected_outcomes,
-                    constraints_json, warnings, source_finding_ids, metadata
+                    constraints_json, warnings, source_finding_ids,
+                    source_experience_id, metadata
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     version.id,
@@ -341,6 +342,7 @@ class SQLiteProcedureRepository(ProcedureRepository):
                     json.dumps(version.constraints),
                     json.dumps(version.warnings),
                     json.dumps(version.source_finding_ids),
+                    version.source_experience_id,
                     json.dumps(version.metadata),
                 ),
             )
@@ -420,6 +422,7 @@ class SQLiteProcedureRepository(ProcedureRepository):
             source_finding_ids=tuple(
                 json.loads(row["source_finding_ids"])
             ),
+            source_experience_id=row["source_experience_id"],
             created_at=datetime.fromisoformat(row["created_at"]),
             metadata=json.loads(row["metadata"]),
         )

@@ -489,11 +489,18 @@ def get_procedure(
         )
 
         source_experience_ids = {
-            version["id"]: {
+            version["id"]: (
+                {
                 findings[finding_id]["experience_id"]
                 for finding_id in version["source_finding_ids"]
                 if finding_id in findings
             }
+                | (
+                    {version["source_experience_id"]}
+                    if version.get("source_experience_id")
+                    else set()
+                )
+            )
             for version in version_results
         }
 

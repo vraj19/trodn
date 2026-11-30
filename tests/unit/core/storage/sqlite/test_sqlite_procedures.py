@@ -40,6 +40,7 @@ def create_version(
     procedure_id,
     version=1,
     status=ProcedureVersionStatus.DRAFT,
+    source_experience_id=None,
 ):
     return ProcedureVersion(
         procedure_id=procedure_id,
@@ -63,6 +64,7 @@ def create_version(
         constraints=("Use reliable sources",),
         warnings=("Check source quality",),
         source_finding_ids=("finding-1",),
+        source_experience_id=source_experience_id,
         metadata={"model": "test-model"},
     )
 
@@ -99,6 +101,20 @@ def test_save_and_get_version(repository, procedure):
     repository.save_version(version)
 
     assert repository.get_version(version.id) == version
+
+
+def test_source_experience_id_round_trip(repository, procedure):
+    version = create_version(
+        procedure.id,
+        source_experience_id="source-experience-1",
+    )
+
+    repository.save_version(version)
+
+    assert (
+        repository.get_version(version.id).source_experience_id
+        == "source-experience-1"
+    )
 
 
 def test_get_version_returns_none_for_missing_version(repository):

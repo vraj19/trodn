@@ -60,6 +60,7 @@ export interface ProcedureVersion {
   constraints: string[];
   warnings: string[];
   source_finding_ids: string[];
+  source_experience_id?: string | null;
   steps: ProcedureStep[];
   source_findings: SourceFinding[];
   applications: ProcedureApplication[];
